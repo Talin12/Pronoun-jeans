@@ -36,7 +36,7 @@ import {
   categoryContent, faqSchema, moqLabel, piecesLabel, sizeRanges, plainText,
   withBrandSuffix, clampDescription,
   productSeoTitle, productSeoDescription, categorySeoTitle, categorySeoDescription,
-  formatPhone, telHref, waHref, WHATSAPP_ENQUIRY, mark, grievanceContact,
+  formatPhone, telHref, waHref, WHATSAPP_ENQUIRY, productEnquiry, mark, grievanceContact,
 } from '../src/content/seoContent.js';
 import { aboutContent, aboutAddressLines, aboutHighlights } from '../src/content/aboutContent.js';
 import { legalPage, contactValue, LEGAL_SLUGS } from '../src/content/legalContent.js';
@@ -365,7 +365,8 @@ async function productPage(slug) {
   <dl>${specs.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl>
   ${descriptionText.filter(Boolean).length ? `<h2>Product details</h2>\n  ${paragraphs(descriptionText.filter(Boolean))}` : ''}
   ${fabricText.filter(Boolean).length ? `<h2>Fabric</h2>\n  ${paragraphs(fabricText.filter(Boolean))}` : ''}
-  <p>Wholesale prices are shown to verified B2B buyers after signing in.</p>`,
+  <p>Wholesale prices are shown to verified B2B buyers after signing in.</p>
+  <p><a href="${esc(waHref(BUSINESS.whatsapp, productEnquiry(product, { url: absoluteUrl(`/product/${product.slug}`) })))}">Enquire about ${esc(product.name)} on WhatsApp</a></p>`,
   };
 }
 

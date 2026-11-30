@@ -209,6 +209,58 @@ export function sizeRanges(product) {
   return [...new Set((product?.variations ?? []).map((v) => (v.size || '').trim()).filter(Boolean))];
 }
 
+// ── Product enquiry ─────────────────────────────────────────────────────────
+//
+// A buyer who taps WhatsApp from a product page has already chosen the design;
+// the generic WHATSAPP_ENQUIRY made them describe it again, and the shop had
+// no way to tell which page the enquiry came from. This writes the message for
+// them, so the chat opens already naming the product.
+//
+// What goes in is deliberate:
+//   · the name, because it carries the design number ("D. NO. 1940");
+//   · the category, MOQ and the colour the buyer had selected, which are the
+//     three things the shop would otherwise have to ask for;
+//   · the canonical URL, so the reply can start from the same page.
+// What stays out is price. Wholesale rates are shown only to signed-in B2B
+// buyers, and a wa.me link is a public URL — pasting a rate into one would
+// publish it to anybody who shares the link on.
+
+/**
+ * The prefilled WhatsApp text for an enquiry about one product.
+ *
+ * @param {object} product  The catalogue product.
+ * @param {object} [opts]
+ * @param {string} [opts.url]    Absolute URL of the product page.
+ * @param {string} [opts.colour] Colour the buyer had selected, if any.
+ * @returns {string} The message, or WHATSAPP_ENQUIRY if there is no product.
+ */
+export function productEnquiry(product, { url, colour } = {}) {
+  const name = (product?.name || '').trim();
+  if (!name) return WHATSAPP_ENQUIRY;
+
+  // WhatsApp renders *text* bold, which is why the name is wrapped: in a
+  // shop's inbox the design number should be the line that stands out.
+  const facts = [
+    product.category_name,
+    colour ? `Colour: ${colour}` : '',
+    `MOQ: ${moqLabel(product)}`,
+  ].filter(Boolean);
+
+  return [
+    `Hello ${BRAND}! I would like to enquire about this product:`,
+    '',
+    `*${name}*`,
+    // Not " | ": the design names already contain a pipe ("D. NO. 1940 |
+    // PRO-NOUN® …"), so reusing it as the separator reads as one run-on line.
+    facts.join(' · '),
+    // Dropped rather than left blank when the caller has no absolute URL,
+    // so the message never carries a stray empty line.
+    ...(url ? [url] : []),
+    '',
+    'Please share availability and your best wholesale rate.',
+  ].join('\n');
+}
+
 // ── Shared FAQs ─────────────────────────────────────────────────────────────
 
 const FAQ_MOQ = {

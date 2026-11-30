@@ -7,14 +7,20 @@ import {
 import api from '../api/axios';
 import { useAuthStore } from '../store/useAuthStore';
 import { useCartStore } from '../store/useCartStore';
+import { useEnquiryStore } from '../store/useEnquiryStore';
 import ResponsiveImage from '../components/shared/ResponsiveImage';
 import ProductVideo from '../components/shared/ProductVideo';
+import WhatsAppIcon from '../components/ui/WhatsAppIcon';
 import { formatDuration } from '../utils/cloudinary';
 import Seo from '../components/seo/Seo';
 import JsonLd from '../components/seo/JsonLd';
 import { productSchema } from '../config/schema';
 import { productSeoTitle, productSeoDescription } from '../config/seoCopy';
-import { sets, moqLabel, CATALOG_TITLE, CATALOG_DESCRIPTION } from '../content/seoContent';
+import {
+  sets, moqLabel, CATALOG_TITLE, CATALOG_DESCRIPTION,
+  BUSINESS, waHref, productEnquiry,
+} from '../content/seoContent';
+import { absoluteUrl } from '../config/site';
 import { usePrerenderReady } from '../hooks/usePrerenderReady';
 
 const decodeHtml = (text) => {
@@ -234,6 +240,31 @@ const ProductDetail = () => {
   }, [slug]);
 
   usePrerenderReady(!loading);
+
+  // ── WhatsApp enquiry ──────────────────────────────────────────────────────
+  //
+  // The message a buyer sends when they tap WhatsApp from this page. It names
+  // the design, the colour swatch they had open and the MOQ, so the shop can
+  // answer without first asking "which product?" — which is the whole point:
+  // the generic link gave them an enquiry with no product attached to it.
+  const enquiry = useMemo(() => (product ? productEnquiry(product, {
+    url: absoluteUrl(`/product/${product.slug}`),
+    colour: activeColor,
+  }) : ''), [product, activeColor]);
+
+  const enquiryHref = enquiry ? waHref(BUSINESS.whatsapp, enquiry) : '';
+
+  // Hand the same message to the floating button in App.jsx, which sits
+  // outside this route and would otherwise send the generic enquiry. Withdrawn
+  // on unmount so it never follows the buyer off the page.
+  const setSubject   = useEnquiryStore((s) => s.setSubject);
+  const clearSubject = useEnquiryStore((s) => s.clearSubject);
+  useEffect(() => {
+    if (!enquiry || !product) return undefined;
+    const subject = { message: enquiry, label: product.name };
+    setSubject(subject);
+    return () => clearSubject(subject);
+  }, [enquiry, product, setSubject, clearSubject]);
 
   const uniqueColors = useMemo(() => {
     if (!product) return [];
@@ -548,6 +579,28 @@ const ProductDetail = () => {
               ) : (
                 <div className="inline-flex items-center gap-1.5 bg-gray-100 dark:bg-zinc-800 border border-gray-200 dark:border-white/10 text-gray-500 dark:text-zinc-400 text-xs font-semibold px-3 py-1.5 rounded-full">
                   <Lock className="w-3.5 h-3.5" /> Login to see wholesale pricing
+                </div>
+              )}
+
+              {/* Shown in both states, and on purpose. A signed-out visitor
+                  cannot see a price or order, so this is the only thing they
+                  can do with the design in front of them; a signed-in buyer
+                  still asks about stock and dispatch before a bulk order. */}
+              {enquiryHref && (
+                <div className="space-y-1.5">
+                  <a
+                    href={enquiryHref}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="flex items-center justify-center gap-2 w-full text-white font-bold px-5 py-2.5 rounded-xl text-sm transition-all hover:brightness-95 hover:shadow-md"
+                    style={{ backgroundColor: '#25D366' }}
+                  >
+                    <WhatsAppIcon className="w-4 h-4" />
+                    Enquire on WhatsApp
+                  </a>
+                  <p className="text-gray-400 dark:text-zinc-500 text-[11px] leading-snug">
+                    Opens a chat with this design{activeColor ? ` in ${activeColor}` : ''} already filled in.
+                  </p>
                 </div>
               )}
             </div>
