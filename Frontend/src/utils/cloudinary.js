@@ -30,14 +30,25 @@ export function cldSrcSet(url, widths = SRCSET_WIDTHS) {
 
 // Open Graph and Twitter want a fixed 1200x630 frame, and both cache the first
 // image they see — so the tag has to state dimensions that are actually true.
-// Cloudinary can crop any source image to exactly that, which means product
-// pages get their own share card instead of falling back to the site default.
-// `g_auto` keeps the garment in frame; `f_jpg` avoids serving AVIF to scrapers
-// that only decode JPEG/PNG. Returns null for non-Cloudinary URLs, so callers
-// can fall back rather than publish a size they cannot vouch for.
+// Cloudinary renders any source image into exactly that frame, which means
+// product pages get their own share card instead of falling back to the site
+// default. `f_jpg` avoids serving AVIF to scrapers that only decode JPEG/PNG.
+// Returns null for non-Cloudinary URLs, so callers can fall back rather than
+// publish a size they cannot vouch for.
+//
+// Two reasons this is never the raw upload URL:
+//
+//   1. Size. WhatsApp refuses a preview image much over ~600 KB and silently
+//      falls back to the page's apple-touch-icon — which is how a shared
+//      product link came to show the PRO-NOUN logo instead of the garment.
+//      The originals are 1-2 MB; q_auto at 1200px lands around 40 KB.
+//   2. Shape. Product shots here are portrait (2:3) marketing cards carrying
+//      the design number, MRP and size run. `c_pad,b_auto` letterboxes the
+//      whole card into the 1.91:1 frame against a background sampled from the
+//      image itself; `c_fill` would fill the frame but cut that text off.
 export function cldOgUrl(url) {
   if (!isCloudinaryUrl(url)) return null;
-  return url.replace('/upload/', '/upload/f_jpg,q_auto,w_1200,h_630,c_fill,g_auto/');
+  return url.replace('/upload/', '/upload/f_jpg,q_auto,w_1200,h_630,c_pad,b_auto/');
 }
 
 // ── Video ────────────────────────────────────────────────────────────────────

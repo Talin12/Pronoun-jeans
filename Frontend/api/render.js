@@ -44,6 +44,10 @@ import { legalPage, contactValue, LEGAL_SLUGS } from '../src/content/legalConten
 // to carry its own hand-copied contactSchema(), which is how the server HTML
 // came to publish different opening hours from the React page.
 import { contactLocalBusinessSchema } from '../src/content/schemaBuilders.js';
+// The same 1200x630 Cloudinary derivative the React <Seo> builds. Shared, not
+// re-stated here: this head is the one a scraper actually reads, so it must
+// name the identical image the page claims once React has booted.
+import { cldOgUrl } from '../src/utils/cloudinary.js';
 
 const DEFAULT_OG_IMAGE = `${SITE_URL}/og-default.jpg`;
 
@@ -124,7 +128,12 @@ function headTags({ title, description, canonical, image, type = 'website', noin
   const t = esc(title);
   const d = esc(description);
   const u = esc(canonical);
-  const img = esc(image || DEFAULT_OG_IMAGE);
+  // Never the raw upload: a 1-2 MB portrait original is over WhatsApp's
+  // preview limit, and it drops the image rather than resize it — the share
+  // card then falls back to the apple-touch-icon (the bare logo). cldOgUrl
+  // returns null for anything not on Cloudinary, where the frame can't be
+  // guaranteed, and the site card is the honest answer there.
+  const img = esc(cldOgUrl(image) || DEFAULT_OG_IMAGE);
   return [
     `<title data-default-meta>${t}</title>`,
     `<meta data-default-meta name="description" content="${d}" />`,
@@ -136,11 +145,19 @@ function headTags({ title, description, canonical, image, type = 'website', noin
     `<meta data-default-meta property="og:description" content="${d}" />`,
     `<meta data-default-meta property="og:url" content="${u}" />`,
     `<meta data-default-meta property="og:image" content="${img}" />`,
+    `<meta data-default-meta property="og:image:secure_url" content="${img}" />`,
+    '<meta data-default-meta property="og:image:type" content="image/jpeg" />',
+    // True by construction: every URL above is either the 1200x630 Cloudinary
+    // derivative or og-default.jpg, which is generated at that same size.
+    '<meta data-default-meta property="og:image:width" content="1200" />',
+    '<meta data-default-meta property="og:image:height" content="630" />',
+    `<meta data-default-meta property="og:image:alt" content="${t}" />`,
     '<meta data-default-meta property="og:locale" content="en_IN" />',
     '<meta data-default-meta name="twitter:card" content="summary_large_image" />',
     `<meta data-default-meta name="twitter:title" content="${t}" />`,
     `<meta data-default-meta name="twitter:description" content="${d}" />`,
     `<meta data-default-meta name="twitter:image" content="${img}" />`,
+    `<meta data-default-meta name="twitter:image:alt" content="${t}" />`,
     ...jsonLd.map((data) =>
       `<script data-default-meta type="application/ld+json">${jsonForScript(data)}</script>`),
   ].filter(Boolean).join('\n    ');
