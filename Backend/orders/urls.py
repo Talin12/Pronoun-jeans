@@ -9,6 +9,7 @@ from .views import (
     AgentSampleOrdersListView, AgentOrdersListView,
     AgentOrderTrackingUpdateView, OrderTrackingTimelineView,
     AgentEligibleBuyersView, InvoiceDownloadView,
+    OrderReturnRequestView,
 )
 
 urlpatterns = [
@@ -24,6 +25,7 @@ urlpatterns = [
     path('history/',             OrderHistoryView.as_view(),    name='order-history'),
     path('orders/<int:pk>/invoice/',        InvoiceDownloadView.as_view(),        name='order-invoice'),
     path('orders/<int:pk>/track-timeline/', OrderTrackingTimelineView.as_view(), name='order-track-timeline-buyer'),
+    path('orders/<int:pk>/return/',         OrderReturnRequestView.as_view(),     name='order-return-request'),
     path('agent/commissions/',                    AgentCommissionsListView.as_view(),     name='agent-commissions'),
     path('agent/ledger/',                         AgentLedgerSummaryView.as_view(),       name='agent-ledger'),
     path('agent/sample-orders/',                  AgentSampleOrdersListView.as_view(),    name='agent-sample-orders'),

@@ -2,7 +2,10 @@ import os
 
 import cloudinary.uploader
 from django.contrib.staticfiles.storage import ManifestStaticFilesStorage
-from cloudinary_storage.storage import MediaCloudinaryStorage
+from cloudinary_storage.storage import (
+    MediaCloudinaryStorage,
+    VideoMediaCloudinaryStorage,
+)
 
 
 class NonStrictManifestStaticFilesStorage(ManifestStaticFilesStorage):
@@ -25,16 +28,37 @@ class NonStrictManifestStaticFilesStorage(ManifestStaticFilesStorage):
 # normal 500 instead.
 UPLOAD_TIMEOUT_SECONDS = 30
 
+# Unboxing videos for return claims are an order of magnitude larger than any
+# image we store, and they arrive over a buyer's phone connection rather than
+# an admin's desk. 30s bounces legitimate uploads, so video gets its own,
+# longer bound — still finite, so a dead connection cannot pin a worker.
+VIDEO_UPLOAD_TIMEOUT_SECONDS = 180
 
-class TimeoutMediaCloudinaryStorage(MediaCloudinaryStorage):
+
+class _BoundedUploadMixin:
+    """Pass an explicit `timeout` to every Cloudinary upload call."""
+
+    UPLOAD_TIMEOUT = UPLOAD_TIMEOUT_SECONDS
+
     def _upload(self, name, content):
         options = {
             'use_filename': True,
             'resource_type': self._get_resource_type(name),
             'tags': self.TAG,
-            'timeout': UPLOAD_TIMEOUT_SECONDS,
+            'timeout': self.UPLOAD_TIMEOUT,
         }
         folder = os.path.dirname(name)
         if folder:
             options['folder'] = folder
         return cloudinary.uploader.upload(content, **options)
+
+
+class TimeoutMediaCloudinaryStorage(_BoundedUploadMixin, MediaCloudinaryStorage):
+    pass
+
+
+class TimeoutVideoCloudinaryStorage(_BoundedUploadMixin, VideoMediaCloudinaryStorage):
+    """Default storage uploads as resource_type=image, which Cloudinary
+    rejects for an .mp4/.mov. Return-claim videos must go through this one."""
+
+    UPLOAD_TIMEOUT = VIDEO_UPLOAD_TIMEOUT_SECONDS

@@ -30,6 +30,7 @@ import Shipping from './pages/legal/Shipping';
 const Cart          = lazy(() => import('./pages/Cart'));
 const OrderHistory  = lazy(() => import('./pages/OrderHistory'));
 const Dashboard     = lazy(() => import('./pages/Dashboard'));
+const ReturnRequest = lazy(() => import('./pages/ReturnRequest'));
 const ResetPassword = lazy(() => import('./pages/ResetPassword'));
 
 const AgentLayout        = lazy(() => import('./components/agent/AgentLayout'));
@@ -149,6 +150,7 @@ function App() {
                 <Route path="/cart"                   element={<ProtectedRoute><Cart /></ProtectedRoute>} />
                 <Route path="/history"                element={<ProtectedRoute><OrderHistory /></ProtectedRoute>} />
                 <Route path="/dashboard"              element={<ProtectedRoute><Dashboard /></ProtectedRoute>} />
+                <Route path="/returns/:orderId"       element={<ProtectedRoute><ReturnRequest /></ProtectedRoute>} />
                 {/* Catch-all — must be last in this inner Routes block */}
                 <Route path="*"                       element={<NotFound />} />
               </Routes>

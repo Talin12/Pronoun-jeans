@@ -12,15 +12,21 @@ from django.http import FileResponse
 from django.utils import timezone
 from .invoice import generate_invoice_pdf
 
-from .models import Cart, CartItem, Order, OrderItem, Commission, SampleOrder, Coupon
-from core.email_utils import send_order_placed_email
+from .models import (
+    Cart, CartItem, Order, OrderItem, Commission, SampleOrder, Coupon,
+    ReturnRequest,
+)
+from core.email_utils import send_order_placed_email, send_return_request_emails
+from core.utils.videos import MAX_VIDEO_BYTES
 from .tracking_service import get_bigship_tracking
+from . import return_window
 from products.models import Product, ProductVariation
 from accounts.models import Address, AgentPayment
 from accounts.views import IsAgent
 from .serializers import (
     CartSerializer, OrderSerializer, CommissionSerializer,
     SampleOrderSerializer, OrderTrackingUpdateSerializer, CouponSerializer,
+    ReturnRequestSerializer, ReturnRequestCreateSerializer,
 )
 
 SHIPPING_FEE            = Decimal('300.00')
@@ -687,10 +693,20 @@ class OrderHistoryView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        orders = Order.objects.filter(
-            user=request.user
-        ).prefetch_related('items__variation__product').order_by('-created_at')
-        return Response(OrderSerializer(orders, many=True).data)
+        # select_related on the claim matters: the serializer asks every order
+        # whether it has one (for the status pill) and whether one can still be
+        # filed, which without this is two extra queries per row.
+        orders = (
+            Order.objects
+            .filter(user=request.user)
+            # 'user' is here for StringRelatedField, which stringifies the
+            # buyer on every row: a pre-existing query per order on this
+            # endpoint, and the only one that grew with the list.
+            .select_related('user', 'return_request', 'shipping_address', 'billing_address', 'coupon')
+            .prefetch_related('items__variation__product', 'return_request__items')
+            .order_by('-created_at')
+        )
+        return Response(OrderSerializer(orders, many=True, context={'request': request}).data)
 
 
 # ── Agent: Commissions & Ledger ───────────────────────────────────────────────
@@ -853,4 +869,113 @@ class InvoiceDownloadView(APIView):
             as_attachment=True,
             filename=f'pronoun-invoice-{order.id:05d}.pdf',
             content_type='application/pdf',
+        )
+
+
+# ── Return / exchange claims ──────────────────────────────────────────────────
+
+MAX_CLAIM_PHOTOS = 6
+
+
+class OrderReturnRequestView(APIView):
+    """GET: whether this order can be claimed on, and the claim if one exists.
+    POST: file the claim.
+
+    Both are scoped to the signed-in buyer's own orders. An agent who placed
+    the order on the buyer's behalf is not given access here: the claim is the
+    buyer's to make, and the policy asks for the buyer's own unboxing video.
+    """
+
+    permission_classes = [IsAuthenticated]
+    parser_classes     = [MultiPartParser, FormParser, JSONParser]
+
+    def _get_order(self, request, pk):
+        return (
+            Order.objects
+            .filter(pk=pk, user=request.user)
+            .prefetch_related('items__variation__product')
+            .select_related('return_request')
+            .first()
+        )
+
+    def get(self, request, pk):
+        order = self._get_order(request, pk)
+        if order is None:
+            return Response({'detail': 'Order not found.'}, status=status.HTTP_404_NOT_FOUND)
+
+        claim = getattr(order, 'return_request', None)
+        return Response({
+            'order':                   OrderSerializer(order, context={'request': request}).data,
+            'can_request_return':      order.can_request_return,
+            'return_window_open':      order.return_window_open,
+            'return_window_closes_at': order.return_window_closes_at,
+            'return_window_days':      return_window.WINDOW_DAYS,
+            'return_window_hours_left': order.return_window_hours_left,
+            'max_video_bytes':         MAX_VIDEO_BYTES,
+            'max_photos':              MAX_CLAIM_PHOTOS,
+            'reasons': [
+                {'value': value, 'label': label}
+                for value, label in ReturnRequest.Reason.choices
+            ],
+            'return_request': (
+                ReturnRequestSerializer(claim, context={'request': request}).data
+                if claim else None
+            ),
+        })
+
+    def post(self, request, pk):
+        order = self._get_order(request, pk)
+        if order is None:
+            return Response({'detail': 'Order not found.'}, status=status.HTTP_404_NOT_FOUND)
+
+        # Each refusal names the reason, because "you cannot do this" on a
+        # delivery that looks fine to the buyer is the one thing guaranteed to
+        # generate a support call.
+        if order.status != Order.Status.DELIVERED:
+            return Response(
+                {'detail': 'A return or exchange can only be raised once the order is delivered.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if hasattr(order, 'return_request'):
+            return Response(
+                {'detail': 'A claim has already been filed for this order. '
+                           'Our team will follow up on the existing claim.'},
+                status=status.HTTP_409_CONFLICT,
+            )
+        if not order.return_window_open:
+            closes = order.return_window_closes_at
+            return Response(
+                {
+                    'detail': (
+                        f'The {return_window.WINDOW_DAYS}-calendar-day claim window for this order '
+                        'has closed. Please contact us directly if you believe this is in error.'
+                    ),
+                    'return_window_closed_at': closes,
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        photos = request.FILES.getlist('photos')[:MAX_CLAIM_PHOTOS]
+        serializer = ReturnRequestCreateSerializer(
+            data=request.data,
+            context={'request': request, 'order': order, 'photos': photos},
+        )
+        serializer.is_valid(raise_exception=True)
+
+        with transaction.atomic():
+            # Re-check under a row lock: two taps on a slow phone connection
+            # would otherwise both pass the hasattr() check above and the
+            # second would die on the OneToOne constraint with a bare 500.
+            locked = Order.objects.select_for_update().get(pk=order.pk)
+            if ReturnRequest.objects.filter(order=locked).exists():
+                return Response(
+                    {'detail': 'A claim has already been filed for this order.'},
+                    status=status.HTTP_409_CONFLICT,
+                )
+            claim = serializer.save()
+
+        send_return_request_emails(claim)
+        return Response(
+            ReturnRequestSerializer(claim, context={'request': request}).data,
+            status=status.HTTP_201_CREATED,
         )

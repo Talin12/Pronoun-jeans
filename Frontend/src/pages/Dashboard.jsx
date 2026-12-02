@@ -5,6 +5,7 @@ import {
 } from 'lucide-react';
 import api from '../api/axios';
 import Seo from '../components/seo/Seo';
+import ReturnAction from '../components/shared/ReturnAction';
 
 const TAB_ORDERS  = 'orders';
 const TAB_ADDRESS = 'addresses';
@@ -133,6 +134,7 @@ const PastOrders = () => {
               <th className="text-left px-6 py-4">Total</th>
               <th className="text-left px-6 py-4">Status</th>
               <th className="text-left px-6 py-4">Invoice</th>
+              <th className="text-left px-6 py-4">Return</th>
             </tr>
           </thead>
           <tbody>
@@ -168,6 +170,9 @@ const PastOrders = () => {
                         ? <><Loader className="animate-spin w-3.5 h-3.5" /> Generating…</>
                         : <><FileText className="w-3.5 h-3.5" /> Download</>}
                     </button>
+                  </td>
+                  <td className="px-6 py-4">
+                    <ReturnAction order={order} compact />
                   </td>
                 </tr>
               );

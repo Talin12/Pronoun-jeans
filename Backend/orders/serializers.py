@@ -1,7 +1,13 @@
+import json
+
 from rest_framework import serializers
-from .models import Cart, CartItem, Order, OrderItem, Commission, SampleOrder, Coupon
+from .models import (
+    Cart, CartItem, Order, OrderItem, Commission, SampleOrder, Coupon,
+    ReturnRequest, ReturnRequestItem, ReturnRequestPhoto,
+)
 from products.models import ProductVariation
 from accounts.serializers import AddressSerializer
+from core.utils.videos import MAX_VIDEO_BYTES
 
 
 class ProductVariationBriefSerializer(serializers.ModelSerializer):
@@ -104,6 +110,14 @@ class OrderSerializer(serializers.ModelSerializer):
     coupon_code      = serializers.CharField(source='coupon.code', read_only=True, default=None)
     grand_total      = serializers.DecimalField(max_digits=10, decimal_places=2, read_only=True)
 
+    # Everything the dashboard needs to decide between a "Return or exchange"
+    # button, a countdown, a closed-window note and an existing claim's status
+    # — without a second request per order.
+    can_request_return      = serializers.BooleanField(read_only=True)
+    return_window_closes_at = serializers.DateTimeField(read_only=True)
+    return_window_open      = serializers.BooleanField(read_only=True)
+    return_request          = serializers.SerializerMethodField()
+
     class Meta:
         model  = Order
         fields = [
@@ -113,7 +127,15 @@ class OrderSerializer(serializers.ModelSerializer):
             'shipping_address', 'billing_address',
             'courier_name', 'tracking_number', 'tracking_url',
             'items', 'created_at',
+            'delivered_at', 'can_request_return', 'return_window_open',
+            'return_window_closes_at', 'return_request',
         ]
+
+    def get_return_request(self, obj):
+        claim = getattr(obj, 'return_request', None)
+        if claim is None:
+            return None
+        return ReturnRequestBriefSerializer(claim, context=self.context).data
 
 
 class OrderTrackingUpdateSerializer(serializers.ModelSerializer):
@@ -162,3 +184,196 @@ class SampleOrderSerializer(serializers.ModelSerializer):
 
     def get_buyer_name(self, obj):
         return f"{obj.buyer.first_name} {obj.buyer.last_name}".strip() or obj.buyer.email
+
+
+# ── Return / exchange claims ──────────────────────────────────────────────────
+
+class ReturnRequestItemSerializer(serializers.ModelSerializer):
+    variation   = ProductVariationBriefSerializer(source='order_item.variation', read_only=True)
+    ordered_qty = serializers.IntegerField(source='order_item.quantity', read_only=True)
+
+    class Meta:
+        model  = ReturnRequestItem
+        fields = ['id', 'order_item', 'variation', 'ordered_qty', 'quantity']
+
+
+class ReturnRequestPhotoSerializer(serializers.ModelSerializer):
+    image = serializers.SerializerMethodField()
+
+    class Meta:
+        model  = ReturnRequestPhoto
+        fields = ['id', 'image', 'uploaded_at']
+
+    def get_image(self, obj):
+        if not obj.image:
+            return None
+        request = self.context.get('request')
+        return request.build_absolute_uri(obj.image.url) if request else obj.image.url
+
+
+class ReturnRequestBriefSerializer(serializers.ModelSerializer):
+    """The slice an order list needs: enough for a status pill and a link."""
+
+    reason_display = serializers.CharField(source='get_reason_display', read_only=True)
+    status_display = serializers.CharField(source='get_status_display', read_only=True)
+
+    class Meta:
+        model  = ReturnRequest
+        fields = [
+            'id', 'reason', 'reason_display', 'status', 'status_display',
+            'resolution_note', 'created_at', 'updated_at',
+        ]
+
+
+class ReturnRequestSerializer(serializers.ModelSerializer):
+    """The whole claim, for the claim page once it has been filed."""
+
+    items          = ReturnRequestItemSerializer(many=True, read_only=True)
+    photos         = ReturnRequestPhotoSerializer(many=True, read_only=True)
+    reason_display = serializers.CharField(source='get_reason_display', read_only=True)
+    status_display = serializers.CharField(source='get_status_display', read_only=True)
+    unboxing_video = serializers.SerializerMethodField()
+
+    class Meta:
+        model  = ReturnRequest
+        fields = [
+            'id', 'order', 'reason', 'reason_display', 'details', 'contact_phone',
+            'unboxing_video', 'unboxing_video_url',
+            'goods_unused_confirmed', 'packaging_kept_confirmed',
+            'status', 'status_display', 'resolution_note',
+            'items', 'photos',
+            'created_at', 'updated_at', 'resolved_at',
+        ]
+
+    def get_unboxing_video(self, obj):
+        if not obj.unboxing_video:
+            return None
+        request = self.context.get('request')
+        return request.build_absolute_uri(obj.unboxing_video.url) if request else obj.unboxing_video.url
+
+
+class ReturnRequestCreateSerializer(serializers.ModelSerializer):
+    """Writes a claim against the order held in context['order'].
+
+    Multipart, because of the video and the photos — so `items` arrives as a
+    JSON string rather than nested form keys, and the photo files are read off
+    request.FILES by the view.
+    """
+
+    MIN_DETAIL_CHARS = 20
+
+    items = serializers.JSONField(
+        write_only=True,
+        help_text='[{"order_item": <id>, "quantity": <pieces>}, ...]',
+    )
+
+    class Meta:
+        model  = ReturnRequest
+        fields = [
+            'reason', 'details', 'contact_phone',
+            'unboxing_video', 'unboxing_video_url',
+            'goods_unused_confirmed', 'packaging_kept_confirmed',
+            'items',
+        ]
+
+    def to_internal_value(self, data):
+        # A multipart body carries `items` as text, and a QueryDict returns
+        # only the last value for a repeated key — so flatten it and decode
+        # the JSON here, letting validate_items report anything malformed.
+        if hasattr(data, 'dict'):
+            data = data.dict()
+        raw = data.get('items')
+        if isinstance(raw, str):
+            try:
+                data = {**data, 'items': json.loads(raw)}
+            except (ValueError, TypeError):
+                raise serializers.ValidationError({
+                    'items': 'Could not read the selected items.',
+                })
+        return super().to_internal_value(data)
+
+    def validate_details(self, value):
+        value = (value or '').strip()
+        if len(value) < self.MIN_DETAIL_CHARS:
+            raise serializers.ValidationError(
+                f'Please describe the problem in at least {self.MIN_DETAIL_CHARS} characters: '
+                'what is damaged, or what arrived instead of what you ordered.'
+            )
+        return value
+
+    def validate_items(self, value):
+        order = self.context['order']
+        if not isinstance(value, list) or not value:
+            raise serializers.ValidationError('Select at least one item from the order.')
+
+        ordered = {item.id: item for item in order.items.all()}
+        seen    = set()
+        cleaned = []
+        for row in value:
+            if not isinstance(row, dict):
+                raise serializers.ValidationError('Each selected item needs an order line and a quantity.')
+            try:
+                item_id = int(row.get('order_item'))
+                qty     = int(row.get('quantity'))
+            except (TypeError, ValueError):
+                raise serializers.ValidationError('Each selected item needs an order line and a quantity.')
+
+            order_item = ordered.get(item_id)
+            if order_item is None:
+                raise serializers.ValidationError(f'Item {item_id} is not part of order #{order.id}.')
+            if item_id in seen:
+                raise serializers.ValidationError('The same item was selected twice.')
+            if qty < 1:
+                raise serializers.ValidationError('Claimed quantity must be at least 1.')
+            if qty > order_item.quantity:
+                raise serializers.ValidationError(
+                    f'You ordered {order_item.quantity} of that item, so you cannot claim {qty}.'
+                )
+            seen.add(item_id)
+            cleaned.append({'order_item': order_item, 'quantity': qty})
+        return cleaned
+
+    def validate(self, attrs):
+        errors = {}
+
+        # The compulsory parcel-opening video: file or link, but one of them.
+        if not attrs.get('unboxing_video') and not (attrs.get('unboxing_video_url') or '').strip():
+            errors['unboxing_video'] = (
+                'A continuous parcel-opening video is compulsory for every claim. '
+                f'Upload it (up to {MAX_VIDEO_BYTES // (1024 * 1024)} MB) or paste a link to it.'
+            )
+
+        if not attrs.get('goods_unused_confirmed'):
+            errors['goods_unused_confirmed'] = (
+                'An exchange is only possible for goods that are unused, unwashed and unaltered.'
+            )
+        if not attrs.get('packaging_kept_confirmed'):
+            errors['packaging_kept_confirmed'] = (
+                'Please keep the original packaging, labels and invoice until the claim is resolved.'
+            )
+
+        if errors:
+            raise serializers.ValidationError(errors)
+        return attrs
+
+    def create(self, validated_data):
+        lines  = validated_data.pop('items')
+        photos = self.context.get('photos') or []
+        order  = self.context['order']
+
+        claim = ReturnRequest.objects.create(
+            order     = order,
+            raised_by = self.context['request'].user,
+            **validated_data,
+        )
+        ReturnRequestItem.objects.bulk_create([
+            ReturnRequestItem(
+                return_request = claim,
+                order_item     = line['order_item'],
+                quantity       = line['quantity'],
+            )
+            for line in lines
+        ])
+        for photo in photos:
+            ReturnRequestPhoto.objects.create(return_request=claim, image=photo)
+        return claim

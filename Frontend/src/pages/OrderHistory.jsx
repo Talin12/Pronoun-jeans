@@ -2,6 +2,7 @@ import React, { useEffect, useState, useMemo } from 'react';
 import { Loader, PackageSearch, MapPin, ExternalLink, CheckCircle2, Filter } from 'lucide-react';
 import api from '../api/axios';
 import TrackingTimelineModal from '../components/shared/TrackingTimelineModal';
+import ReturnAction from '../components/shared/ReturnAction';
 import Seo from '../components/seo/Seo';
 
 const SELLER_GSTIN = '24AEXPJ4984P1ZD';
@@ -125,9 +126,12 @@ const OrderCard = ({ order, onTrack }) => {
             </span>
           )}
         </div>
-        {order.shipping_address && (
-          <p className="text-gray-400 dark:text-zinc-500 text-xs">{order.shipping_address.city}, {order.shipping_address.state}</p>
-        )}
+        <div className="flex items-center gap-3 flex-wrap">
+          <ReturnAction order={order} />
+          {order.shipping_address && (
+            <p className="text-gray-400 dark:text-zinc-500 text-xs">{order.shipping_address.city}, {order.shipping_address.state}</p>
+          )}
+        </div>
       </div>
 
       <GSTSellerBlock />

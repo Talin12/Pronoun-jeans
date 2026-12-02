@@ -1,0 +1,69 @@
+{% extends "emails/base_email.html" %}
+{% block content %}
+
+<p style="margin:0 0 6px;font-size:12px;font-weight:700;color:#e65100;text-transform:uppercase;letter-spacing:1.5px;">Claim received</p>
+<h1 style="margin:0 0 6px;font-size:26px;font-weight:700;color:#111111;line-height:1.2;">We have your return request</h1>
+<p style="margin:0 0 28px;font-size:14px;color:#999999;">Order #{{ order.id|stringformat:"05d" }} &bull; {{ claim.created_at|date:"N j, Y, g:i a" }}</p>
+
+<p style="margin:0 0 24px;font-size:15px;color:#555555;line-height:1.7;">
+  Hi {% if order.user.first_name %}{{ order.user.first_name }}{% elif order.user.company_name %}{{ order.user.company_name }}{% else %}there{% endif %}, thank you for reporting this. Your claim is logged and our team will verify it against the parcel-opening video you provided.
+</p>
+
+<!-- What you told us -->
+<table cellpadding="0" cellspacing="0" role="presentation" width="100%" style="background:#fafafa;border:1px solid #eeeeee;border-radius:4px;margin:0 0 28px;">
+  <tr>
+    <td style="padding:20px 24px;">
+      <p style="margin:0 0 14px;font-size:12px;font-weight:700;color:#444444;text-transform:uppercase;letter-spacing:1px;">Your claim</p>
+      <p style="margin:0 0 10px;font-size:14px;color:#333333;"><strong>Reason:</strong> {{ claim.get_reason_display }}</p>
+      <p style="margin:0 0 14px;font-size:14px;color:#555555;line-height:1.6;">{{ claim.details|linebreaksbr }}</p>
+      <hr style="border:none;border-top:1px solid #eeeeee;margin:14px 0;">
+      <p style="margin:0 0 10px;font-size:12px;font-weight:700;color:#444444;text-transform:uppercase;letter-spacing:1px;">Items claimed</p>
+      {% for line in lines %}
+      <table cellpadding="0" cellspacing="0" role="presentation" width="100%" style="margin:0 0 8px;">
+        <tr>
+          <td style="font-size:14px;color:#333333;">
+            {{ line.order_item.variation.product.name|default:"Item" }}
+            <span style="color:#aaaaaa;font-size:12px;">({{ line.order_item.variation.sku|default:"—" }})</span>
+          </td>
+          <td align="right" style="font-size:14px;color:#555555;white-space:nowrap;">{{ line.quantity }} pc{{ line.quantity|pluralize }}</td>
+        </tr>
+      </table>
+      {% endfor %}
+    </td>
+  </tr>
+</table>
+
+<!-- What happens next -->
+<table cellpadding="0" cellspacing="0" role="presentation" width="100%" style="background:#fff3e0;border:1px solid #ffcc80;border-radius:4px;margin:0 0 28px;">
+  <tr>
+    <td style="padding:16px 20px;">
+      <p style="margin:0 0 8px;font-size:13px;font-weight:700;color:#e65100;">Please keep these until the claim is closed</p>
+      <p style="margin:0;font-size:13px;color:#bf360c;line-height:1.7;">
+        The original packaging, labels and invoice, and the goods in unused, unwashed and unaltered condition.
+        <strong>Do not dispatch anything back to us</strong> until our team sends you return instructions.
+      </p>
+    </td>
+  </tr>
+</table>
+
+<p style="margin:0 0 10px;font-size:14px;font-weight:700;color:#111111;">What happens next</p>
+<p style="margin:0 0 24px;font-size:14px;color:#555555;line-height:1.8;">
+  1. Our team reviews your video and photographs.<br>
+  2. We may call or email you if we need anything more.<br>
+  3. Once verified, we confirm the exchange for the same design, D.&nbsp;NO., fabric, colour and size set, subject to stock.<br>
+  4. We send you the return and replacement shipping instructions.
+</p>
+
+<table cellpadding="0" cellspacing="0" role="presentation" style="margin:0 0 28px;">
+  <tr>
+    <td style="background:#111111;border-radius:4px;">
+      <a href="{{ frontend_url }}/returns/{{ order.id }}" style="display:inline-block;padding:13px 26px;font-size:14px;font-weight:700;color:#ffffff;text-decoration:none;">View your claim</a>
+    </td>
+  </tr>
+</table>
+
+<p style="margin:0;font-size:13px;color:#aaaaaa;line-height:1.6;">
+  Questions about this claim? Reply to this email or write to <a href="mailto:pronounjeans@gmail.com" style="color:#c62828;text-decoration:none;">pronounjeans@gmail.com</a> quoting order #{{ order.id|stringformat:"05d" }}.
+</p>
+
+{% endblock %}

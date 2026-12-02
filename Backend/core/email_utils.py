@@ -153,3 +153,39 @@ def send_order_status_email(order):
         },
         to = order.user.email,
     )
+
+
+# ── Return / exchange claim emails ───────────────────────────────────────────
+
+def send_return_request_emails(claim):
+    """Acknowledge the claim to the buyer and alert the team in one call.
+
+    Two separate messages rather than one with both addresses on it: the
+    buyer's copy is reassurance and must not expose the internal thread, and
+    the team's copy carries the evidence links.
+    """
+    from orders import return_window  # local: core must not import apps at module load
+
+    order = claim.order
+    lines = list(claim.items.select_related('order_item__variation__product').all())
+    context = {
+        'claim':        claim,
+        'order':        order,
+        'lines':        lines,
+        'frontend_url': settings.FRONTEND_URL,
+        'window_days':  return_window.WINDOW_DAYS,
+    }
+
+    _send(
+        subject  = f'Return request received for order #{order.id:05d} — Pronoun Jeans',
+        template = 'emails/return_request_received.html',
+        context  = context,
+        to       = order.user.email,
+    )
+    _send(
+        subject  = f'[CLAIM] Order #{order.id:05d} — {claim.get_reason_display()}',
+        template = 'emails/return_request_admin.html',
+        context  = context,
+        to       = ADMIN_EMAIL,
+        reply_to = order.user.email,
+    )
