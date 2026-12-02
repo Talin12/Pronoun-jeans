@@ -138,12 +138,18 @@ def _banner_labels(ids):
     return {h.id: (h.caption or f'Hero slide #{h.id}') for h in HeroSlide.objects.filter(id__in=ids)}
 
 
+def _offer_labels(ids):
+    from products.models import Offer
+    return {o.id: o.title for o in Offer.objects.filter(id__in=ids)}
+
+
 _LABELERS = {
     'product':       _product_labels,
     'category':      _category_labels,
     'variation':     _variation_labels,
     'product_color': _product_color_labels,
     'banner':        _banner_labels,
+    'offer':         _offer_labels,
 }
 
 

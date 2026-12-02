@@ -221,6 +221,14 @@
       "destination": "/api/render?page=product&slug=:slug"
     },
     {
+      "source": "/offers",
+      "destination": "/api/render?page=offers"
+    },
+    {
+      "source": "/offers/:slug",
+      "destination": "/api/render?page=offer&slug=:slug"
+    },
+    {
       "source": "/catalog/:path*",
       "destination": "/app"
     },

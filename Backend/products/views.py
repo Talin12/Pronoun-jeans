@@ -6,10 +6,11 @@ from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import AllowAny, BasePermission
 from rest_framework.response import Response
 
-from django.db.models import Prefetch
+from django.db.models import Prefetch, Q
+from django.utils import timezone
 
-from .models import Category, Product, ProductVariation, HeroSlide
-from .serializers import CategorySerializer, ProductSerializer
+from .models import Category, HeroSlide, Offer, Product, ProductVariation
+from .serializers import CategorySerializer, OfferSerializer, ProductSerializer
 
 
 class IsVerifiedB2B(BasePermission):
@@ -134,6 +135,19 @@ class ProductViewSet(viewsets.ReadOnlyModelViewSet):
         if subcategory_slug:
             queryset = queryset.filter(subcategories__slug=subcategory_slug)
 
+        # ?offer=<slug> — the products one promotion covers, resolved from the
+        # offer's categories and its named products together. Served from this
+        # endpoint rather than its own so an offer page gets exactly the
+        # payload, prefetching and caching every other product grid gets.
+        offer_slug = self.request.query_params.get('offer')
+        if offer_slug:
+            offer = Offer.objects.filter(slug=offer_slug).prefetch_related('categories').first()
+            # A finished or draft offer lists nothing, rather than quietly
+            # showing the full catalogue as an unfiltered query would.
+            if offer is None or not offer.is_live:
+                return queryset.none()
+            queryset = queryset.filter(id__in=offer.product_queryset().values('id'))
+
         return queryset
 
     @method_decorator(cache_page(60 * 15))
@@ -145,6 +159,37 @@ class ProductViewSet(viewsets.ReadOnlyModelViewSet):
     @method_decorator(vary_on_headers('Authorization'))
     def retrieve(self, request, *args, **kwargs):
         return super().retrieve(request, *args, **kwargs)
+
+
+class OfferViewSet(viewsets.ReadOnlyModelViewSet):
+    """
+    The promotions a visitor can see: /api/products/offers/ and
+    /api/products/offers/<slug>/.
+
+    Only live ones, and the same test for both — a buyer who follows a link to
+    an offer that ended this morning gets a 404 and the storefront's own "not
+    found" page, not a page advertising a finished sale.
+
+    The products themselves are not nested here. They come from
+    /api/products/catalog/?offer=<slug>, which is the same endpoint, payload
+    and cache every other product grid uses.
+    """
+
+    permission_classes = [AllowAny]
+    serializer_class   = OfferSerializer
+    lookup_field       = 'slug'
+    pagination_class   = None
+
+    def get_queryset(self):
+        now = timezone.now()
+        return (Offer.objects
+                .filter(is_active=True)
+                .filter(Q(starts_at__isnull=True) | Q(starts_at__lte=now))
+                .filter(Q(ends_at__isnull=True) | Q(ends_at__gt=now))
+                .select_related('coupon')
+                .prefetch_related('categories')
+                .order_by('order', '-created_at'))
+
 
 
 @api_view(['GET'])
@@ -163,7 +208,7 @@ def hero_slides(request):
     """
     slides = (HeroSlide.objects
               .filter(is_active=True)
-              .select_related('link_category', 'link_product')
+              .select_related('link_offer', 'link_category', 'link_product')
               .order_by('order', 'id'))
     data   = [
         {

@@ -26,6 +26,7 @@ ATTACHABLE_TYPES = [
     ('variation',     'Product variation'),
     ('category',      'Category'),
     ('banner',        'Hero slide / banner'),
+    ('offer',         'Offer banner'),
     ('lookbook',      'Lookbook'),
 ]
 

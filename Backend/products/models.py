@@ -2,6 +2,8 @@ from decimal import Decimal, ROUND_HALF_UP
 from django.core.exceptions import ValidationError
 from django.core.validators import MinValueValidator
 from django.db import models
+from django.utils import timezone
+from django.utils.text import slugify
 
 from core.utils.images import CompressedImageField
 
@@ -112,6 +114,208 @@ class Category(models.Model):
         ).distinct()
 
 
+class Offer(models.Model):
+    """
+    A promotion, and the products it covers.
+
+    The point of this model is that nobody should have to tag products one by
+    one. An offer is defined two ways at once:
+
+      * `categories` - everything filed under them, sub-categories included.
+        "20% off all jeans" is one pick, and a product added to Jeans next week
+        joins the offer by itself.
+      * `products` - named additions for the odd styles that do not share a
+        category.
+
+    The two are a union, resolved on read (`product_queryset`), so an offer is
+    never a list that has to be kept in step with the catalogue.
+
+    What it does NOT do is change a price. Discounts on this site are applied
+    at checkout by a Coupon, and a second, parallel discount living on the
+    catalogue could disagree with what the cart actually charges. So an offer
+    carries the coupon that honours it and quotes that coupon's own terms;
+    the page tells the buyer the code, and the cart does the arithmetic.
+    """
+
+    title       = models.CharField(
+        max_length=120, help_text='Shown as the offer\'s heading, e.g. "Winter Clearance".')
+    slug        = models.SlugField(
+        max_length=140, unique=True,
+        help_text='The web address: /offers/<slug>. Generated from the title if left blank.')
+    headline    = models.CharField(
+        max_length=160, blank=True,
+        help_text='One line under the title, e.g. "Flat 20% off every jeans set".')
+    description = models.TextField(
+        blank=True, help_text='The terms, in full. Shown on the offer page under the heading.')
+
+    image = CompressedImageField(
+        upload_to='offers/', null=True, blank=True,
+        help_text='Banner for the offer card and the top of the offer page.')
+
+    # The label on the badge over each product card. Blank derives one from the
+    # coupon, so the usual case needs nothing typed.
+    badge_text = models.CharField(
+        max_length=24, blank=True,
+        help_text='Short badge on each product card, e.g. "20% OFF". Blank uses '
+                  'the coupon\'s own discount.')
+
+    # What the buyer actually gets. Nullable: an offer can be a curated edit
+    # ("New season picks") with no discount at all.
+    coupon = models.ForeignKey(
+        'orders.Coupon', on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='offers',
+        help_text='The code buyers enter at checkout. Its discount and dates '
+                  'are quoted on the offer page, so they cannot drift apart.')
+
+    # Membership
+    categories = models.ManyToManyField(
+        Category, blank=True, related_name='offers',
+        help_text='Every product in these categories is in the offer, '
+                  'sub-categories included - and so is anything added to them later.')
+    products = models.ManyToManyField(
+        'Product', blank=True, related_name='offers',
+        help_text='Individual products to include on top of the categories above.')
+
+    starts_at = models.DateTimeField(
+        null=True, blank=True, help_text='Blank means it is on as soon as it is switched on.')
+    ends_at   = models.DateTimeField(
+        null=True, blank=True, help_text='Blank means it runs until switched off.')
+
+    is_active  = models.BooleanField(
+        default=False,
+        help_text='Off by default, so an offer can be built up before anyone sees it.')
+    order      = models.PositiveSmallIntegerField(
+        default=0, help_text='Display order on the offers page. Lowest first.')
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['order', '-created_at']
+
+    def __str__(self):
+        return self.title
+
+    def save(self, *args, **kwargs):
+        if not self.slug:
+            self.slug = self._unique_slug()
+        super().save(*args, **kwargs)
+
+    def _unique_slug(self):
+        """
+        A slug the admin never has to think about - and never a clash, which
+        would otherwise surface as a save error on a screen that has no field
+        to point at.
+        """
+        base = slugify(self.title)[:120] or 'offer'
+        slug, n = base, 2
+        while Offer.objects.filter(slug=slug).exclude(pk=self.pk).exists():
+            suffix = f'-{n}'
+            slug = f'{base[:140 - len(suffix)]}{suffix}'
+            n += 1
+        return slug
+
+    def clean(self):
+        if self.starts_at and self.ends_at and self.ends_at <= self.starts_at:
+            raise ValidationError({'ends_at': 'The end has to come after the start.'})
+
+    # -- When it runs ------------------------------------------------------
+
+    @property
+    def has_started(self):
+        return self.starts_at is None or self.starts_at <= timezone.now()
+
+    @property
+    def has_ended(self):
+        return self.ends_at is not None and self.ends_at <= timezone.now()
+
+    @property
+    def is_live(self):
+        """
+        On the storefront right now.
+
+        Switched on and inside its window. Everything public reads this one
+        property, so an offer cannot be listed on /offers while its own page
+        or its hero slide considers it finished.
+        """
+        return self.is_active and self.has_started and not self.has_ended
+
+    @property
+    def status(self):
+        """For the panel: why an offer is or is not live, in one word."""
+        if not self.is_active:
+            return 'draft'
+        if not self.has_started:
+            return 'scheduled'
+        if self.has_ended:
+            return 'ended'
+        return 'live'
+
+    # -- What is in it -----------------------------------------------------
+
+    def product_queryset(self):
+        """
+        The products this offer covers: everything in the chosen categories,
+        plus the individually chosen ones.
+
+        Resolved on every read rather than stored, so the offer follows the
+        catalogue. Only active products with a picture, matching what the
+        storefront is willing to show anywhere else.
+        """
+        from django.db.models import Q
+
+        category_ids = list(self.categories.values_list('id', flat=True))
+        # A main category stands for its sub-categories too: picking "Jeans"
+        # must not quietly leave out "Jeans -> Boxers", which is where half
+        # the products in that branch actually sit.
+        if category_ids:
+            child_ids = list(Category.objects
+                             .filter(parent_id__in=category_ids)
+                             .values_list('id', flat=True))
+            category_ids.extend(child_ids)
+
+        condition = Q(offers=self)                      # named individually
+        if category_ids:
+            condition |= Q(category_id__in=category_ids) | Q(subcategories__id__in=category_ids)
+
+        return (Product.objects
+                .filter(condition, is_active=True)
+                .exclude(image__isnull=True).exclude(image__exact='')
+                .distinct())
+
+    @property
+    def product_count(self):
+        return self.product_queryset().count()
+
+    # -- What it says ------------------------------------------------------
+
+    @property
+    def discount_label(self):
+        """
+        The badge, e.g. "20% OFF" - the admin's wording, or the coupon's own
+        discount when they did not write one. None when the offer is a
+        curated edit with no discount behind it.
+        """
+        if self.badge_text.strip():
+            return self.badge_text.strip()
+        if not self.coupon_id:
+            return None
+        coupon = self.coupon
+        if coupon.discount_type == coupon.DiscountType.PERCENTAGE:
+            value = coupon.discount_value.normalize()
+            return f'{value:f}% OFF'
+        return f'\u20b9{coupon.discount_value:,.0f} OFF'
+
+    @property
+    def coupon_code(self):
+        """Only quoted while the coupon itself would be accepted."""
+        if self.coupon_id and self.coupon.is_valid():
+            return self.coupon.code
+        return None
+
+    def get_absolute_url(self):
+        return f'/offers/{self.slug}'
+
+
 def validate_hero_link_url(value):
     """
     A hand-typed slide link: a path on this site, or a full http(s) address.
@@ -156,6 +360,7 @@ class HeroSlide(models.Model):
 
     class LinkType(models.TextChoices):
         NONE     = 'NONE',     'Not clickable'
+        OFFER    = 'OFFER',    'An offer'
         CATALOG  = 'CATALOG',  'The whole catalogue'
         CATEGORY = 'CATEGORY', 'A category'
         PRODUCT  = 'PRODUCT',  'A single product'
@@ -163,6 +368,7 @@ class HeroSlide(models.Model):
 
     # The label on the call-to-action chip when the admin has not written one.
     DEFAULT_CTA = {
+        LinkType.OFFER:    'Shop the offer',
         LinkType.CATALOG:  'Browse the catalogue',
         LinkType.CATEGORY: 'Shop the range',
         LinkType.PRODUCT:  'View this product',
@@ -179,6 +385,11 @@ class HeroSlide(models.Model):
         max_length=10, choices=LinkType.choices, default=LinkType.NONE,
         help_text='What a click on this slide opens. Leave as "Not clickable" '
                   'for a picture that is only a picture.',
+    )
+    link_offer = models.ForeignKey(
+        'Offer', on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='hero_slides',
+        help_text='Used when the link type is "An offer".',
     )
     link_category = models.ForeignKey(
         'Category', on_delete=models.SET_NULL, null=True, blank=True,
@@ -217,6 +428,8 @@ class HeroSlide(models.Model):
         old category attached, invisible in the panel and ready to resurface
         the moment someone switches the type back - a link nobody chose.
         """
+        if self.link_type != self.LinkType.OFFER:
+            self.link_offer = None
         if self.link_type != self.LinkType.CATEGORY:
             self.link_category = None
         if self.link_type != self.LinkType.PRODUCT:
@@ -244,6 +457,13 @@ class HeroSlide(models.Model):
         plain picture in all of them; nothing ships an href to a 404.
         """
         kind = self.link_type
+        if kind == self.LinkType.OFFER:
+            offer = self.link_offer if self.link_offer_id else None
+            # A slide outlives the sale it was made for. Pointing the home
+            # page at an offer that has ended, or is still a draft, would open
+            # a page saying the offer is over — so the slide simply stops
+            # being clickable when the offer stops being live.
+            return offer.get_absolute_url() if offer and offer.is_live else None
         if kind == self.LinkType.CATALOG:
             return '/catalog'
         if kind == self.LinkType.CATEGORY:

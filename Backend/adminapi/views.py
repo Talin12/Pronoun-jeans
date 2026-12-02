@@ -26,7 +26,7 @@ from medialib.models import ATTACHABLE_TYPES, ROLE_CHOICES, MediaAsset
 from orders.models import Cart, Coupon, Order
 from products import merchant
 from products.models import (
-    Attribute, Category, Color, HeroSlide, Product, ProductVariation, SizeSet,
+    Attribute, Category, Color, HeroSlide, Offer, Product, ProductVariation, SizeSet,
 )
 
 from .permissions import IsSuperUser
@@ -34,6 +34,7 @@ from .skus import build_sku
 from .serializers import (
     AttributeSerializer, CartDetailSerializer, CartListSerializer,
     CategorySerializer, ColorSerializer, CouponSerializer, HeroSlideSerializer,
+    OfferSerializer, OfferProductSerializer,
     OrderDetailSerializer, OrderListSerializer, ProductDetailSerializer,
     ProductListSerializer, ProductVariationSerializer, SizeSetSerializer,
     UserDetailSerializer, UserListSerializer, merchant_status,
@@ -495,6 +496,116 @@ class SizeSetViewSet(viewsets.ModelViewSet):
 
 
 
+# ── Offers ─────────────────────────────────────────────────────────────────────
+
+class OfferViewSet(viewsets.ModelViewSet):
+    """
+    Promotions, and the products they cover.
+
+    Membership is set two ways, and the difference is the whole point of this
+    screen: `categories` on the offer itself covers a branch of the catalogue
+    and keeps covering it, while the actions below add or drop named products
+    in bulk. Nothing here asks for one product at a time.
+    """
+
+    permission_classes = [IsSuperUser]
+    serializer_class   = OfferSerializer
+    pagination_class   = None
+    filter_backends    = [filters.SearchFilter]
+    search_fields      = ['title', 'slug', 'headline']
+
+    def get_queryset(self):
+        return (Offer.objects
+                .select_related('coupon')
+                .prefetch_related('categories', 'products')
+                .order_by('order', '-created_at'))
+
+    def perform_create(self, serializer):
+        # New offers go to the end of the offers page rather than tying with
+        # whatever already holds 0, which would reorder the page on each load.
+        if serializer.validated_data.get('order') is None:
+            last = Offer.objects.order_by('-order').first()
+            serializer.validated_data['order'] = (last.order + 1) if last else 0
+        serializer.save()
+
+    # -- What it covers ---------------------------------------------------
+
+    @action(detail=True, methods=['get'])
+    def products(self, request, pk=None):
+        """
+        Everything the offer resolves to, each row saying how it got there.
+
+        Both halves in one response: the category picks and the named ones are
+        a single list to the admin, who should not have to hold two mental
+        models of the same screen.
+        """
+        offer = self.get_object()
+        named = set(offer.products.values_list('id', flat=True))
+        rows  = (offer.product_queryset()
+                 .select_related('category')
+                 .order_by('category__name', 'name'))
+        data = OfferProductSerializer(rows, many=True, context={'named_ids': named}).data
+        return Response({
+            'count':         len(data),
+            'named_count':   len(named),
+            'products':      data,
+        })
+
+    @action(detail=True, methods=['post'], url_path='add-products')
+    def add_products(self, request, pk=None):
+        """
+        Add products by id, in one request.
+
+        Takes {"product_ids": [...]}. Already-included ids are not an error:
+        the panel sends a whole selection, and half of it having been added
+        last week is ordinary, not a mistake worth refusing the rest over.
+        """
+        offer = self.get_object()
+        ids   = self._ids(request)
+        if isinstance(ids, Response):
+            return ids
+
+        found = list(Product.objects.filter(id__in=ids).values_list('id', flat=True))
+        missing = sorted(set(ids) - set(found))
+        if missing:
+            return Response({'error': f'Unknown product id(s): {missing}'}, status=400)
+
+        offer.products.add(*found)
+        return Response(self.get_serializer(offer).data)
+
+    @action(detail=True, methods=['post'], url_path='remove-products')
+    def remove_products(self, request, pk=None):
+        """
+        Drop named products, in one request.
+
+        This only undoes a *named* addition. A product that is in the offer
+        because its category is cannot be dropped here — the response says so
+        rather than appearing to work and leaving the product on the page.
+        """
+        offer = self.get_object()
+        ids   = self._ids(request)
+        if isinstance(ids, Response):
+            return ids
+
+        offer.products.remove(*ids)
+
+        still_in = set(offer.product_queryset().filter(id__in=ids).values_list('id', flat=True))
+        payload  = self.get_serializer(offer).data
+        if still_in:
+            payload['still_covered_by_category'] = sorted(still_in)
+        return Response(payload)
+
+    @staticmethod
+    def _ids(request):
+        raw = request.data.get('product_ids')
+        if not isinstance(raw, list) or not raw:
+            return Response({'error': 'Send "product_ids" as a non-empty list.'}, status=400)
+        try:
+            return [int(i) for i in raw]
+        except (TypeError, ValueError):
+            return Response({'error': 'Product ids must be whole numbers.'}, status=400)
+
+
 # ── Hero slides ────────────────────────────────────────────────────────────────
 
 class HeroSlideViewSet(viewsets.ModelViewSet):
@@ -517,7 +628,7 @@ class HeroSlideViewSet(viewsets.ModelViewSet):
         # The two joins are for the resolved link the serializer reports back:
         # without them the list costs two queries per linked slide.
         return (HeroSlide.objects
-                .select_related('link_category', 'link_product')
+                .select_related('link_offer', 'link_category', 'link_product')
                 .order_by('order', 'id'))
 
     def perform_create(self, serializer):

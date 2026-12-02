@@ -14,6 +14,7 @@ router.register(r'colors',      views.ColorViewSet,            basename='admin-c
 router.register(r'size-sets',   views.SizeSetViewSet,          basename='admin-sizeset')
 router.register(r'attributes',  views.AttributeViewSet,        basename='admin-attribute')
 router.register(r'hero-slides', views.HeroSlideViewSet,        basename='admin-heroslide')
+router.register(r'offers',      views.OfferViewSet,            basename='admin-offer')
 router.register(r'coupons',     views.CouponViewSet,           basename='admin-coupon')
 router.register(r'orders',      views.OrderViewSet,            basename='admin-order')
 router.register(r'carts',       views.CartViewSet,             basename='admin-cart')

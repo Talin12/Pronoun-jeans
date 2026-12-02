@@ -21,7 +21,7 @@ from accounts.models import Address, AgentProfile
 from orders.models import Cart, CartItem, Coupon, Order, OrderItem
 from products import merchant
 from products.models import (
-    Attribute, AttributeOption, Category, Color, HeroSlide, Product,
+    Attribute, AttributeOption, Category, Color, HeroSlide, Offer, Product,
     ProductVariation, SizeSet, SizeSetBreakdown,
 )
 
@@ -788,6 +788,100 @@ class UserDetailSerializer(serializers.ModelSerializer):
         return instance
 
 
+# ── Offers ─────────────────────────────────────────────────────────────────────
+#
+# The panel's whole job here is to make membership cheap to set. `categories`
+# is the lever that matters: one pick covers a branch of the catalogue and
+# keeps covering it as products are added. `products` is for the exceptions.
+# Neither is required, and an offer with neither is a draft the panel flags
+# rather than an error the API refuses — the same treatment a slide with no
+# picture gets.
+
+class OfferSerializer(serializers.ModelSerializer):
+    image_url = serializers.SerializerMethodField()
+    thumb_url = serializers.SerializerMethodField()
+
+    # Read back so the panel can state what the offer does without recomputing
+    # any of it: whether it is live and why, how many products it resolves to,
+    # and the badge a buyer will see.
+    status         = serializers.ReadOnlyField()
+    is_live        = serializers.ReadOnlyField()
+    product_count  = serializers.ReadOnlyField()
+    discount_label = serializers.ReadOnlyField()
+    coupon_code    = serializers.SerializerMethodField()
+    url            = serializers.CharField(source='get_absolute_url', read_only=True)
+    category_names = serializers.SerializerMethodField()
+
+    class Meta:
+        model  = Offer
+        fields = ['id', 'title', 'slug', 'headline', 'description', 'badge_text',
+                  'coupon', 'coupon_code', 'categories', 'category_names',
+                  'products', 'starts_at', 'ends_at', 'is_active', 'order',
+                  'image', 'image_url', 'thumb_url',
+                  'status', 'is_live', 'product_count', 'discount_label', 'url',
+                  'created_at', 'updated_at']
+        read_only_fields = ['created_at', 'updated_at']
+        extra_kwargs = {
+            'image':      {'write_only': True, 'required': False},
+            'slug':       {'required': False},
+            # An offer is created title-first and filled in afterwards, so
+            # nothing below may be required on write.
+            'headline':   {'required': False, 'allow_blank': True},
+            'badge_text': {'required': False, 'allow_blank': True},
+            'categories': {'required': False},
+            'products':   {'required': False},
+            'coupon':     {'required': False, 'allow_null': True},
+        }
+
+    def get_image_url(self, obj):
+        return _image_url(obj.image)
+
+    def get_thumb_url(self, obj):
+        return _thumb_url(obj.image, 480)
+
+    def get_coupon_code(self, obj):
+        # The raw code, even when the coupon is outside its window — the panel
+        # needs to show what is attached, and says separately that it has
+        # lapsed. The storefront serializer is the one that withholds it.
+        return obj.coupon.code if obj.coupon_id else None
+
+    def get_category_names(self, obj):
+        return [str(c) for c in obj.categories.all()]
+
+    def validate(self, attrs):
+        starts = attrs.get('starts_at', getattr(self.instance, 'starts_at', None))
+        ends   = attrs.get('ends_at',   getattr(self.instance, 'ends_at', None))
+        if starts and ends and ends <= starts:
+            raise serializers.ValidationError({'ends_at': 'The end has to come after the start.'})
+        return attrs
+
+
+class OfferProductSerializer(serializers.ModelSerializer):
+    """
+    One row in "what this offer covers".
+
+    `via` is the point of it: a product can be in an offer because someone
+    named it or because its category is in the offer, and only the first kind
+    can be removed one at a time. Without that distinction the panel would
+    offer a Remove button that silently does nothing.
+    """
+
+    category_name = serializers.CharField(source='category.name', read_only=True)
+    thumb         = serializers.SerializerMethodField()
+    via           = serializers.SerializerMethodField()
+
+    class Meta:
+        model  = Product
+        fields = ['id', 'name', 'slug', 'code', 'category_name', 'is_active', 'thumb', 'via']
+
+    def get_thumb(self, obj):
+        return _thumb_url(obj.image, width=200)
+
+    def get_via(self, obj):
+        named = self.context.get('named_ids') or set()
+        return 'product' if obj.id in named else 'category'
+
+
 # ── Hero slides ────────────────────────────────────────────────────────────────
 #
 # The image is not written here. HeroSlide is registered with medialib as the
@@ -815,14 +909,16 @@ class HeroSlideSerializer(serializers.ModelSerializer):
 
     # Shown next to the picker so the admin can see which category or product
     # is attached without a second request per slide.
+    link_offer_name    = serializers.SerializerMethodField()
     link_category_name = serializers.SerializerMethodField()
     link_product_name  = serializers.SerializerMethodField()
 
     class Meta:
         model  = HeroSlide
         fields = ['id', 'caption', 'order', 'is_active', 'image', 'image_url', 'thumb_url',
-                  'link_type', 'link_category', 'link_product', 'link_url', 'cta_label',
-                  'link_category_name', 'link_product_name',
+                  'link_type', 'link_offer', 'link_category', 'link_product',
+                  'link_url', 'cta_label',
+                  'link_offer_name', 'link_category_name', 'link_product_name',
                   'link_target', 'link_label', 'link_incomplete']
         extra_kwargs = {
             'image':   {'write_only': True, 'required': False},
@@ -831,6 +927,7 @@ class HeroSlideSerializer(serializers.ModelSerializer):
             # destination — so none of these is required, and an unfinished one
             # is reported by `link_incomplete` rather than refused.
             'link_type':     {'required': False},
+            'link_offer':    {'required': False, 'allow_null': True},
             'link_category': {'required': False, 'allow_null': True},
             'link_product':  {'required': False, 'allow_null': True},
             'link_url':      {'required': False, 'allow_blank': True},
@@ -842,6 +939,9 @@ class HeroSlideSerializer(serializers.ModelSerializer):
 
     def get_thumb_url(self, obj):
         return _thumb_url(obj.image, 480)
+
+    def get_link_offer_name(self, obj):
+        return obj.link_offer.title if obj.link_offer_id else None
 
     def get_link_category_name(self, obj):
         return str(obj.link_category) if obj.link_category_id else None

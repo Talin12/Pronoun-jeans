@@ -253,6 +253,64 @@ async function homePage() {
   };
 }
 
+async function offersPage() {
+  const offers = (await apiGet('products/offers/')) ?? [];
+  const list = Array.isArray(offers) ? offers : [];
+  return {
+    head: headTags({
+      title: withBrandSuffix('Wholesale Offers & Deals'),
+      description: clampDescription(
+        `Current wholesale offers on Pronoun Jeans men's bottom-wear. ${SITE_DESCRIPTION}`),
+      canonical: absoluteUrl('/offers'),
+    }),
+    data: bootstrap('offers', { offers: list }),
+    body: `
+  <h1>Running offers</h1>
+  <p>Every deal on now, and the products each one covers.</p>
+  ${list.length
+    ? `<ul class="grid">${list.map((o) => `<li><a href="/offers/${esc(o.slug)}">
+    ${o.image ? `<img src="${esc(o.image)}" alt="${esc(o.title)}" loading="lazy" width="400" height="300" />` : ''}
+    <span>${esc(o.title)}${o.discount_label ? ` — ${esc(o.discount_label)}` : ''}</span></a>
+    ${o.headline ? `<p>${esc(o.headline)}</p>` : ''}</li>`).join('')}</ul>`
+    : '<p>No offers are running just now. <a href="/catalog">Browse the full catalogue</a>.</p>'}`,
+  };
+}
+
+async function offerPage(slug) {
+  const offer = await apiGet(`products/offers/${encodeURIComponent(slug)}/`);
+  // Null is the ordinary case for an offer that has ended: the API stops
+  // serving it, and the handler turns this into a real 404 rather than a page
+  // advertising a finished sale.
+  if (!offer) return null;
+
+  const products = (await listProducts(`offer=${encodeURIComponent(slug)}`)) ?? [];
+  const items = [
+    { name: 'Home', path: '/' },
+    { name: 'Offers', path: '/offers' },
+    { name: offer.title, path: `/offers/${offer.slug}` },
+  ];
+  return {
+    head: headTags({
+      title: withBrandSuffix(offer.title),
+      description: clampDescription(offer.headline || `${offer.title} — wholesale offer at Pronoun Jeans.`),
+      canonical: absoluteUrl(`/offers/${offer.slug}`),
+      image: offer.image,
+      jsonLd: [breadcrumbSchema(items)],
+    }),
+    data: bootstrap(`offer:${slug}`, { offer, products: cardData(products) }),
+    body: `
+  ${crumbs(items)}
+  <h1>${esc(offer.title)}</h1>
+  ${offer.headline ? `<p>${esc(offer.headline)}</p>` : ''}
+  ${offer.coupon_code ? `<p>Use code <strong>${esc(offer.coupon_code)}</strong> at checkout.</p>` : ''}
+  ${offer.description ? `<p>${esc(offer.description)}</p>` : ''}
+  <h2>${products.length} product${products.length === 1 ? '' : 's'} in this offer</h2>
+  ${products.length
+    ? `<ul class="grid">${products.map(productCard).join('')}</ul>`
+    : '<p><a href="/catalog">Browse the full catalogue</a>.</p>'}`,
+  };
+}
+
 async function catalogPage() {
   const [categories, products] = await Promise.all([listCategories(), listProducts()]);
   const items = [{ name: 'Home', path: '/' }, { name: 'Catalogue', path: '/catalog' }];
@@ -516,6 +574,7 @@ function legalPageRender(slug) {
 
 const PAGES = {
   home: homePage, catalog: catalogPage, category: categoryPage, product: productPage,
+  offers: offersPage, offer: offerPage,
   about: aboutPage, contact: contactPage,
   ...Object.fromEntries(LEGAL_SLUGS.map((slug) => [slug, () => legalPageRender(slug)])),
 };
@@ -555,7 +614,10 @@ export default async function handler(req, res) {
       head: headTags({
         title: withBrandSuffix('Page not found'),
         description: clampDescription(SITE_DESCRIPTION),
-        canonical: absoluteUrl(page === 'product' ? `/product/${slug}` : `/catalog/${slug}`),
+        canonical: absoluteUrl(
+          page === 'product' ? `/product/${slug}`
+            : page === 'offer' ? `/offers/${slug}`
+              : `/catalog/${slug}`),
         noindex: true,
       }),
       body: '<h1>Page not found</h1><p><a href="/catalog">Browse the catalogue</a></p>',

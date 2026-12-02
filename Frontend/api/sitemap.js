@@ -9,7 +9,7 @@
 // pages, every top-level category and every active product. Cart, login,
 // dashboards and admin are disallowed in robots.txt and deliberately absent.
 
-import { SITE_URL, escapeHtml, listCategories, listProducts } from './_lib/catalog.js';
+import { SITE_URL, apiGet, escapeHtml, listCategories, listProducts } from './_lib/catalog.js';
 import { CONTENT_UPDATED } from '../src/content/seoContent.js';
 import { LEGAL_SLUGS } from '../src/content/legalContent.js';
 import { ASSUMPTIONS } from '../src/content/assumptions.js';
@@ -21,6 +21,10 @@ import { ASSUMPTIONS } from '../src/content/assumptions.js';
 const STATIC_PAGES = [
   { path: '/',        changefreq: 'daily',   priority: '1.0' },
   { path: '/catalog', changefreq: 'daily',   priority: '0.9' },
+  // Listed even while no offer is running: the page is a real landing page
+  // with its own copy, and dropping it from the sitemap between sales would
+  // keep it out of the index exactly when the next sale starts.
+  { path: '/offers',  changefreq: 'daily',   priority: '0.7' },
   { path: '/about',   changefreq: 'monthly', priority: '0.5', lastmod: CONTENT_UPDATED.about },
   { path: '/contact', changefreq: 'monthly', priority: '0.5', lastmod: CONTENT_UPDATED.contact },
   // The legal pages are indexable now that they carry the client's real
@@ -55,8 +59,15 @@ function urlEntry({ loc, lastmod, changefreq, priority }) {
 export default async function handler(req, res) {
   let categories;
   let products;
+  let offers;
   try {
-    [categories, products] = await Promise.all([listCategories(), listProducts()]);
+    [categories, products, offers] = await Promise.all([
+      listCategories(),
+      listProducts(),
+      // Offers come and go, so a failure here must not cost the whole
+      // sitemap the catalogue — an empty list is the honest fallback.
+      apiGet('products/offers/').then((d) => (Array.isArray(d) ? d : [])).catch(() => []),
+    ]);
   } catch (err) {
     // A sitemap with only the static pages would tell Google every product
     // page vanished. A 503 tells it to come back later instead.
@@ -84,6 +95,13 @@ export default async function handler(req, res) {
       lastmod: day(c.updated_at),
       changefreq: 'weekly',
       priority: '0.8',
+    })),
+    // Live offers only — the API serves nothing else, and a finished sale
+    // should leave the index rather than linger in it.
+    ...offers.map((o) => ({
+      loc: `${SITE_URL}/offers/${o.slug}`,
+      changefreq: 'daily',
+      priority: '0.6',
     })),
     ...products.map((p) => ({
       loc: `${SITE_URL}/product/${p.slug}`,

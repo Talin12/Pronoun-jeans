@@ -27,6 +27,7 @@ const Navbar = () => {
   const navLinks = [
     { to: '/about',     label: 'About Us' },
     { to: '/catalog',   label: 'Catalog'  },
+    { to: '/offers',    label: 'Offers'   },
     { to: '/history',   label: 'Orders'   },
     ...(isAuthenticated ? [{ to: '/dashboard', label: 'Dashboard' }] : []),
     ...(isSuperuser ? [{ to: '/admin', label: 'Admin' }] : []),

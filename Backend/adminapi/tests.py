@@ -1636,6 +1636,139 @@ class AdminHeroSlideTests(TestCase):
         self.assertEqual(r.json()['link_label'], 'Browse the catalogue')
 
 
+class AdminOfferTests(TestCase):
+    """
+    The offers screen. What matters is that membership is cheap to set: a
+    category covers a branch and keeps covering it, and products are added by
+    the selection, never one request each.
+    """
+
+    def setUp(self):
+        self.client, _ = _superuser_client()
+        self.jeans  = Category.objects.create(name='Jeans', slug='jeans')
+        self.shorts = Category.objects.create(name='Shorts', slug='shorts')
+        self.slim   = Product.objects.create(name='Slim', slug='slim', category=self.jeans,
+                                             image='products/a.jpg')
+        self.wide   = Product.objects.create(name='Wide', slug='wide', category=self.jeans,
+                                             image='products/b.jpg')
+        self.beach  = Product.objects.create(name='Beach', slug='beach', category=self.shorts,
+                                             image='products/c.jpg')
+
+    def _create(self, **over):
+        data = {'title': 'Winter Sale'}
+        data.update(over)
+        return self.client.post('/api/admin/offers/', data, format='json')
+
+    def test_an_offer_is_created_off_and_empty(self):
+        # The panel creates one and then opens it; it must not be on the
+        # storefront while it is still being written.
+        r = self._create()
+        self.assertEqual(r.status_code, 201, r.content)
+        body = r.json()
+        self.assertFalse(body['is_active'])
+        self.assertEqual(body['status'], 'draft')
+        self.assertEqual(body['product_count'], 0)
+        self.assertEqual(body['slug'], 'winter-sale')
+
+    def test_one_category_covers_its_products(self):
+        offer_id = self._create().json()['id']
+        r = self.client.patch(f'/api/admin/offers/{offer_id}/',
+                              {'categories': [self.jeans.id]}, format='json')
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(r.json()['product_count'], 2)
+        self.assertEqual(r.json()['category_names'], ['Jeans'])
+
+    def test_products_are_added_as_one_selection(self):
+        offer_id = self._create().json()['id']
+        r = self.client.post(f'/api/admin/offers/{offer_id}/add-products/',
+                             {'product_ids': [self.slim.id, self.beach.id]}, format='json')
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(r.json()['product_count'], 2)
+
+    def test_adding_something_already_in_the_offer_is_not_an_error(self):
+        # The panel sends a whole selection; half of it being already in is
+        # ordinary, not a reason to refuse the rest.
+        offer_id = self._create().json()['id']
+        self.client.post(f'/api/admin/offers/{offer_id}/add-products/',
+                         {'product_ids': [self.slim.id]}, format='json')
+        r = self.client.post(f'/api/admin/offers/{offer_id}/add-products/',
+                             {'product_ids': [self.slim.id, self.wide.id]}, format='json')
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json()['product_count'], 2)
+
+    def test_an_unknown_product_id_is_refused_whole(self):
+        offer_id = self._create().json()['id']
+        r = self.client.post(f'/api/admin/offers/{offer_id}/add-products/',
+                             {'product_ids': [self.slim.id, 99999]}, format='json')
+        self.assertEqual(r.status_code, 400)
+        self.assertEqual(self.client.get(f'/api/admin/offers/{offer_id}/').json()['product_count'], 0)
+
+    def test_the_product_list_says_how_each_one_got_there(self):
+        # The distinction the panel needs: only a named product can be
+        # removed one at a time.
+        offer_id = self._create().json()['id']
+        self.client.patch(f'/api/admin/offers/{offer_id}/',
+                          {'categories': [self.jeans.id]}, format='json')
+        self.client.post(f'/api/admin/offers/{offer_id}/add-products/',
+                         {'product_ids': [self.beach.id]}, format='json')
+
+        body = self.client.get(f'/api/admin/offers/{offer_id}/products/').json()
+        by_slug = {row['slug']: row['via'] for row in body['products']}
+        self.assertEqual(body['count'], 3)
+        self.assertEqual(by_slug['slim'],  'category')
+        self.assertEqual(by_slug['beach'], 'product')
+
+    def test_removing_a_product_still_covered_by_a_category_says_so(self):
+        offer_id = self._create().json()['id']
+        self.client.patch(f'/api/admin/offers/{offer_id}/',
+                          {'categories': [self.jeans.id]}, format='json')
+        self.client.post(f'/api/admin/offers/{offer_id}/add-products/',
+                         {'product_ids': [self.slim.id]}, format='json')
+
+        r = self.client.post(f'/api/admin/offers/{offer_id}/remove-products/',
+                             {'product_ids': [self.slim.id]}, format='json')
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json()['still_covered_by_category'], [self.slim.id])
+        self.assertEqual(r.json()['product_count'], 2)
+
+    def test_removing_a_named_product_drops_it(self):
+        offer_id = self._create().json()['id']
+        self.client.post(f'/api/admin/offers/{offer_id}/add-products/',
+                         {'product_ids': [self.beach.id]}, format='json')
+        r = self.client.post(f'/api/admin/offers/{offer_id}/remove-products/',
+                             {'product_ids': [self.beach.id]}, format='json')
+        self.assertEqual(r.json()['product_count'], 0)
+        self.assertNotIn('still_covered_by_category', r.json())
+
+    def test_a_bad_payload_is_refused(self):
+        offer_id = self._create().json()['id']
+        for payload in ({}, {'product_ids': []}, {'product_ids': 'all'},
+                        {'product_ids': ['abc']}):
+            r = self.client.post(f'/api/admin/offers/{offer_id}/add-products/',
+                                 payload, format='json')
+            self.assertEqual(r.status_code, 400, payload)
+
+    def test_an_end_before_the_start_is_refused(self):
+        offer_id = self._create().json()['id']
+        now = timezone.now()
+        r = self.client.patch(f'/api/admin/offers/{offer_id}/', {
+            'starts_at': (now + timedelta(days=2)).isoformat(),
+            'ends_at':   (now + timedelta(days=1)).isoformat(),
+        }, format='json')
+        self.assertEqual(r.status_code, 400)
+        self.assertIn('ends_at', r.json())
+
+    def test_a_slide_can_be_pointed_at_an_offer(self):
+        offer_id = self._create(is_active=True).json()['id']
+        slide = HeroSlide.objects.create(caption='Winter')
+        r = self.client.patch(f'/api/admin/hero-slides/{slide.id}/',
+                              {'link_type': 'OFFER', 'link_offer': offer_id}, format='json')
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(r.json()['link_target'], '/offers/winter-sale')
+        self.assertEqual(r.json()['link_label'], 'Shop the offer')
+        self.assertEqual(r.json()['link_offer_name'], 'Winter Sale')
+
+
 class AdminCouponTests(TestCase):
 
     def setUp(self):

@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { NavLink } from 'react-router-dom';
 import {
   LayoutDashboard, Package, FolderTree, Ruler, Tags, Images, Users, LogOut,
-  ExternalLink, X, ShoppingBag, ShoppingCart, Ticket, Film,
+  ExternalLink, X, ShoppingBag, ShoppingCart, Ticket, Film, BadgePercent,
 } from 'lucide-react';
 import { useAuthStore } from '../../store/useAuthStore';
 import { getOrderStats } from '../../api/adminApi';
@@ -18,6 +18,7 @@ const NAV_GROUPS = [
     { to: '/admin/orders',  icon: ShoppingBag,  label: 'Orders', badge: 'orders' },
     { to: '/admin/carts',   icon: ShoppingCart, label: 'Live Carts' },
     { to: '/admin/coupons', icon: Ticket,       label: 'Coupons' },
+    { to: '/admin/offers',  icon: BadgePercent, label: 'Offers' },
   ]},
   { heading: 'Catalogue', items: [
     { to: '/admin/products',   icon: Package,    label: 'Products' },

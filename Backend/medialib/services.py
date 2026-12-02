@@ -602,6 +602,7 @@ LEGACY_MAP = {
     ('variation',     'gallery'): {'kind': 'multi',  'model': 'products.VariationImage',    'fk': 'variation_id', 'field': 'image', 'order': 'order', 'alt': 'alt_text'},
     ('category',      'primary'): {'kind': 'single', 'model': 'products.Category',          'field': 'image'},
     ('banner',        'primary'): {'kind': 'single', 'model': 'products.HeroSlide',         'field': 'image'},
+    ('offer',         'primary'): {'kind': 'single', 'model': 'products.Offer',             'field': 'image'},
 }
 
 

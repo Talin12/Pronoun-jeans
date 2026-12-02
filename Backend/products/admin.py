@@ -10,7 +10,7 @@ from core.utils.images import thumbnail_url
 from .models import (
     Attribute, AttributeOption,
     Category, Product, ProductImage, ProductVariation, VariationImage,
-    Color, HeroSlide, SizeSet, SizeSetBreakdown, ProductColorImage,
+    Color, HeroSlide, Offer, SizeSet, SizeSetBreakdown, ProductColorImage,
 )
 
 
@@ -32,6 +32,50 @@ def _unique_sku(base_sku):
     return sku
 
 
+# ── Offers ────────────────────────────────────────────────────────────────────
+
+@admin.register(Offer)
+class OfferAdmin(admin.ModelAdmin):
+    list_display  = ['title', 'status_display', 'covers', 'coupon', 'starts_at', 'ends_at', 'order']
+    list_editable = ['order']
+    list_filter   = ['is_active']
+    search_fields = ['title', 'slug', 'headline']
+    prepopulated_fields = {'slug': ('title',)}
+    filter_horizontal   = ['categories', 'products']
+    autocomplete_fields = ['coupon']
+    readonly_fields     = ['created_at', 'updated_at']
+    fieldsets = (
+        (None, {'fields': ('title', 'slug', 'headline', 'description', 'image')}),
+        ('What buyers get', {
+            'fields': ('coupon', 'badge_text'),
+            'description': 'The coupon is what actually discounts the order at '
+                           'checkout. Its code and terms are quoted on the offer page.',
+        }),
+        ('Which products', {
+            'fields': ('categories', 'products'),
+            'description': 'A category covers everything filed under it, '
+                           'sub-categories included — and anything added to it later. '
+                           'Use the product list only for one-off additions.',
+        }),
+        ('When it runs', {'fields': ('is_active', 'starts_at', 'ends_at', 'order')}),
+        ('Record', {'fields': ('created_at', 'updated_at'), 'classes': ('collapse',)}),
+    )
+
+    def status_display(self, obj):
+        return obj.status
+    status_display.short_description = 'Status'
+
+    def covers(self, obj):
+        """
+        How many products this offer actually resolves to.
+
+        Worth a column: the difference between picking a category and picking
+        nothing at all is invisible in a list of titles.
+        """
+        return obj.product_count
+    covers.short_description = 'Products'
+
+
 # ── Hero Slides ───────────────────────────────────────────────────────────────
 
 @admin.register(HeroSlide)
@@ -39,13 +83,13 @@ class HeroSlideAdmin(admin.ModelAdmin):
     list_display  = ['__str__', 'order', 'is_active', 'preview', 'goes_to']
     list_editable = ['order', 'is_active']
     ordering      = ['order', 'id']
-    list_select_related = ['link_category', 'link_product']
-    autocomplete_fields = ['link_category', 'link_product']
+    list_select_related = ['link_offer', 'link_category', 'link_product']
+    autocomplete_fields = ['link_offer', 'link_category', 'link_product']
     fieldsets = (
         (None, {'fields': ('image', 'caption', 'order', 'is_active')}),
         ('Where a click goes', {
-            'fields': ('link_type', 'link_category', 'link_product', 'link_url',
-                       'cta_label'),
+            'fields': ('link_type', 'link_offer', 'link_category', 'link_product',
+                       'link_url', 'cta_label'),
             'description': 'Only the field matching the chosen link type is kept — '
                            'the others are cleared on save.',
         }),

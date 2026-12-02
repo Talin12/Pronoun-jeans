@@ -16,6 +16,11 @@ import AboutUs from './pages/AboutUs';
 import Contact from './pages/Contact';
 import Catalog from './pages/Catalog';
 import CategoryProducts from './pages/CategoryProducts';
+// Offers are linked from the navbar and from the hero, so an anonymous
+// visitor can land on them straight from a campaign — eager, like the rest of
+// the public catalogue.
+import Offers from './pages/Offers';
+import OfferDetail from './pages/OfferDetail';
 import ProductDetail from './pages/ProductDetail';
 import NotFound from './pages/NotFound';
 // Legal pages are eager: payment-gateway reviewers and crawlers must reach
@@ -51,6 +56,8 @@ const AdminAttributes      = lazy(() => import('./pages/admin/AdminAttributes'))
 const AdminMedia           = lazy(() => import('./pages/admin/AdminMedia'));
 const AdminUsers           = lazy(() => import('./pages/admin/AdminUsers'));
 const AdminHeroSlides      = lazy(() => import('./pages/admin/AdminHeroSlides'));
+const AdminOffers          = lazy(() => import('./pages/admin/AdminOffers'));
+const AdminOfferEditor     = lazy(() => import('./pages/admin/AdminOfferEditor'));
 const AdminOrders          = lazy(() => import('./pages/admin/AdminOrders'));
 const AdminOrderDetail     = lazy(() => import('./pages/admin/AdminOrderDetail'));
 const AdminCarts           = lazy(() => import('./pages/admin/AdminCarts'));
@@ -120,6 +127,9 @@ function App() {
           <Route path="carts"           element={<AdminCarts />} />
           <Route path="coupons"         element={<AdminCoupons />} />
           <Route path="hero-slides"     element={<AdminHeroSlides />} />
+          <Route path="offers"          element={<AdminOffers />} />
+          <Route path="offers/new"      element={<AdminOfferEditor />} />
+          <Route path="offers/:id"      element={<AdminOfferEditor />} />
           <Route path="users"           element={<AdminUsers />} />
           <Route path="users/new"       element={<AdminUserProfile />} />
           <Route path="users/:id"       element={<AdminUserProfile />} />
@@ -145,6 +155,8 @@ function App() {
                 <Route path="/login"                                    element={<Login />} />
                 <Route path="/reset-password/:uid/:token"            element={<ResetPassword />} />
                 <Route path="/catalog"                element={<Catalog />} />
+                <Route path="/offers"                 element={<Offers />} />
+                <Route path="/offers/:slug"           element={<OfferDetail />} />
                 <Route path="/catalog/:category_slug" element={<CategoryProducts />} />
                 <Route path="/product/:slug"          element={<ProductDetail />} />
                 <Route path="/cart"                   element={<ProtectedRoute><Cart /></ProtectedRoute>} />

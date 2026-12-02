@@ -1,5 +1,8 @@
 from rest_framework import serializers
-from .models import Category, Product, ProductVariation, ProductImage, VariationImage, ProductColorImage
+from .models import (
+    Category, Offer, Product, ProductVariation, ProductImage, VariationImage,
+    ProductColorImage,
+)
 
 
 class SubCategorySerializer(serializers.ModelSerializer):
@@ -210,3 +213,47 @@ class ProductSerializer(serializers.ModelSerializer):
                             media__deleted_at__isnull=True)
                     .select_related('media').order_by('sort_order', 'id'))
         return [serialize_attachment(a) for a in atts]
+
+class OfferSerializer(serializers.ModelSerializer):
+    """
+    What the storefront is told about a promotion.
+
+    Every derived field is computed on the model, so the offers page, the
+    offer's own page and a hero slide pointing at it all describe the same
+    offer the same way. `coupon_code` comes back only while the coupon would
+    actually be accepted — quoting a code that checkout then rejects is worse
+    than quoting none.
+    """
+
+    discount_label = serializers.ReadOnlyField()
+    coupon_code    = serializers.ReadOnlyField()
+    # One COUNT per offer. Membership is a union of named products and
+    # category branches, so it cannot be grouped into a single query across
+    # offers — and the offers list is a handful of rows, not a catalogue.
+    product_count  = serializers.ReadOnlyField()
+    url            = serializers.CharField(source='get_absolute_url', read_only=True)
+    coupon_terms   = serializers.SerializerMethodField()
+
+    class Meta:
+        model  = Offer
+        fields = ['id', 'slug', 'title', 'headline', 'description', 'image',
+                  'discount_label', 'coupon_code', 'coupon_terms',
+                  'starts_at', 'ends_at', 'product_count', 'url']
+
+    def get_coupon_terms(self, obj):
+        """
+        The coupon's own conditions, in the coupon's own numbers.
+
+        Shown next to the code so the buyer meets the minimum order before
+        checkout rather than at it. None when there is no usable code.
+        """
+        if not obj.coupon_code:
+            return None
+        coupon = obj.coupon
+        return {
+            'code':            coupon.code,
+            'discount_type':   coupon.discount_type,
+            'discount_value':  str(coupon.discount_value),
+            'min_order_value': str(coupon.min_order_value),
+            'valid_to':        coupon.valid_to,
+        }

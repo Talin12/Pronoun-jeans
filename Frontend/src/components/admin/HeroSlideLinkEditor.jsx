@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   Link2, Link2Off, Search, Loader, AlertTriangle, ExternalLink, X,
 } from 'lucide-react';
-import { listProducts } from '../../api/adminApi';
+import { listOffers, listProducts } from '../../api/adminApi';
 
 /**
  * Where a click on one hero slide goes.
@@ -24,6 +24,7 @@ import { listProducts } from '../../api/adminApi';
 
 const TYPES = [
   { value: 'NONE',     label: 'Not clickable' },
+  { value: 'OFFER',    label: 'An offer' },
   { value: 'CATALOG',  label: 'The whole catalogue' },
   { value: 'CATEGORY', label: 'A category' },
   { value: 'PRODUCT',  label: 'A single product' },
@@ -120,7 +121,15 @@ const ProductPicker = ({ slide, onPick, onClear }) => {
 
 export default function HeroSlideLinkEditor({ slide, categories, onPatch }) {
   const [url, setUrl] = useState(slide.link_url || '');
+  const [offers, setOffers] = useState(null);
   const type = slide.link_type || 'NONE';
+
+  // Fetched only once a slide is actually pointed at an offer — most slides
+  // are not, and this component is rendered once per row.
+  useEffect(() => {
+    if (type !== 'OFFER' || offers !== null) return;
+    listOffers().then(d => setOffers(d.results ?? d ?? [])).catch(() => setOffers([]));
+  }, [type, offers]);
 
   // The row is re-rendered from the server's copy after every save, so the
   // local draft follows the stored value when another field changes it.
@@ -145,6 +154,30 @@ export default function HeroSlideLinkEditor({ slide, categories, onPatch }) {
         className={INPUT}>
         {TYPES.map(t => <option key={t.value} value={t.value}>{t.label}</option>)}
       </select>
+
+      {type === 'OFFER' && (
+        <>
+          <select
+            value={slide.link_offer ?? ''}
+            onChange={e => onPatch(
+              { link_offer: e.target.value ? Number(e.target.value) : null },
+              'set the offer',
+            )}
+            className={INPUT}>
+            <option value="">{offers === null ? 'Loading offers…' : 'Pick an offer…'}</option>
+            {(offers ?? []).map(o => (
+              <option key={o.id} value={o.id}>
+                {o.title}{o.is_live ? '' : ` (${o.status})`}
+              </option>
+            ))}
+          </select>
+          {offers?.length === 0 && (
+            <p className="text-xs font-semibold text-gray-400 dark:text-zinc-500">
+              No offers yet — create one under Offers first.
+            </p>
+          )}
+        </>
+      )}
 
       {type === 'CATEGORY' && (
         <select
@@ -206,7 +239,11 @@ export default function HeroSlideLinkEditor({ slide, categories, onPatch }) {
           <AlertTriangle size={13} />
           {type === 'PRODUCT' && slide.link_product
             ? 'That product is switched off, so the slide stays unclickable.'
-            : 'Finish the link — until then this slide is just a picture.'}
+            : type === 'OFFER' && slide.link_offer
+              // The commonest case once a sale ends: the slide is still up,
+              // the offer is not, and the slide quietly stops being a link.
+              ? 'That offer is not running, so the slide stays unclickable until it is.'
+              : 'Finish the link — until then this slide is just a picture.'}
         </p>
       ) : slide.link_target ? (
         <p className="flex items-center gap-1.5 text-xs font-semibold text-gray-500 dark:text-zinc-400 min-w-0">

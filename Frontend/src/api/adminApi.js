@@ -114,6 +114,33 @@ export const addAttributeOption = (attribute, value) =>
     ],
   });
 
+// ── Offers ─────────────────────────────────────────────────────────────────
+export const listOffers = (params = {}) =>
+  api.get('admin/offers/', { params }).then(r => r.data);
+
+export const getOffer = (id) =>
+  api.get(`admin/offers/${id}/`).then(r => r.data);
+
+export const createOffer = (data) =>
+  api.post('admin/offers/', data).then(r => r.data);
+
+export const updateOffer = (id, data) =>
+  api.patch(`admin/offers/${id}/`, data).then(r => r.data);
+
+export const deleteOffer = (id) =>
+  api.delete(`admin/offers/${id}/`).then(r => r.data);
+
+/** Everything the offer resolves to, each row saying how it got there. */
+export const listOfferProducts = (id) =>
+  api.get(`admin/offers/${id}/products/`).then(r => r.data);
+
+/** Whole selections at a time — the panel never adds products one by one. */
+export const addOfferProducts = (id, productIds) =>
+  api.post(`admin/offers/${id}/add-products/`, { product_ids: productIds }).then(r => r.data);
+
+export const removeOfferProducts = (id, productIds) =>
+  api.post(`admin/offers/${id}/remove-products/`, { product_ids: productIds }).then(r => r.data);
+
 // ── Reference data ─────────────────────────────────────────────────────────
 export const listCategories = () =>
   api.get('admin/categories/').then(r => r.data);

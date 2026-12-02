@@ -1,14 +1,14 @@
 import React, { useEffect, useState, useCallback, useRef } from 'react';
 import { Link, useParams, useNavigate, useSearchParams } from 'react-router-dom';
-import { ArrowLeft, Package, Loader, BadgeCheck, Search, X, Lock } from 'lucide-react';
+import { ArrowLeft, Package, Loader, Search, X } from 'lucide-react';
 import api from '../api/axios';
 import { useAuthStore } from '../store/useAuthStore';
-import ResponsiveImage from '../components/shared/ResponsiveImage';
+import ProductCard from '../components/shared/ProductCard';
 import Seo from '../components/seo/Seo';
 import JsonLd from '../components/seo/JsonLd';
 import { categoryItemListSchema, breadcrumbSchema } from '../config/schema';
 import { categorySeoTitle, categorySeoDescription } from '../config/seoCopy';
-import { categoryContent, faqSchema, moqLabel, CATALOG_TITLE, CATALOG_DESCRIPTION } from '../content/seoContent';
+import { categoryContent, faqSchema, CATALOG_TITLE, CATALOG_DESCRIPTION } from '../content/seoContent';
 import { usePrerenderReady } from '../hooks/usePrerenderReady';
 import BootstrapData from '../lib/BootstrapData';
 import { readBootstrap } from '../lib/bootstrap';
@@ -222,40 +222,7 @@ const CategoryProducts = () => {
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
           {products.map((product) => (
-            // `block` keeps the anchor laid out exactly as the div was; the
-            // card holds nothing else interactive, so it can be one link.
-            <Link key={product.id} to={`/product/${product.slug}`}
-              className="group block bg-white dark:bg-zinc-900 rounded-2xl overflow-hidden border border-gray-200 dark:border-white/5 hover:border-gray-300 dark:hover:border-white/20 hover:shadow-md transition-all duration-300 hover:-translate-y-1 cursor-pointer">
-              <div className="h-64 overflow-hidden relative bg-gray-100 dark:bg-zinc-900">
-                {product.image ? (
-                  <ResponsiveImage src={product.image} alt={product.name}
-                    sizes="(max-width: 768px) 100vw, (max-width: 1024px) 50vw, 33vw"
-                    className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
-                    onError={(e) => { e.target.style.display = 'none'; }} />
-                ) : (
-                  <div className="w-full h-full flex items-center justify-center">
-                    <Package className="w-16 h-16 text-gray-300 dark:text-zinc-700" />
-                  </div>
-                )}
-                {isAuthenticated ? (
-                  <div className="absolute top-3 right-3 bg-white/90 dark:bg-zinc-900/80 backdrop-blur-sm text-gray-700 dark:text-zinc-300 text-xs font-bold px-3 py-1 rounded-full flex items-center gap-1 border border-gray-200 dark:border-white/10">
-                    <BadgeCheck className="w-3 h-3" /> MOQ: {moqLabel(product)}
-                  </div>
-                ) : (
-                  <div className="absolute top-3 right-3 bg-white/90 dark:bg-zinc-900/80 backdrop-blur-sm text-gray-400 dark:text-zinc-500 text-xs font-bold px-3 py-1 rounded-full flex items-center gap-1 border border-gray-200 dark:border-white/10">
-                    <Lock className="w-3 h-3" /> Login for pricing
-                  </div>
-                )}
-              </div>
-              <div className="p-5">
-                <p className="text-accent text-xs font-bold uppercase tracking-widest mb-1">{product.category_name || 'UNCATEGORIZED'}</p>
-                <h3 className="text-gray-900 dark:text-zinc-100 font-bold text-lg leading-snug mb-3 line-clamp-2">{product.name}</h3>
-                <p className="text-gray-500 dark:text-zinc-500 text-sm mb-4">{product.variations.length} variation{product.variations.length !== 1 ? 's' : ''} available</p>
-                <div className="w-full bg-accent hover:bg-red-700 text-white font-semibold py-2.5 rounded-xl transition-colors duration-200 text-sm text-center">
-                  {isAuthenticated ? 'View Variations' : 'View Product'}
-                </div>
-              </div>
-            </Link>
+            <ProductCard key={product.id} product={product} isAuthenticated={isAuthenticated} />
           ))}
         </div>
       )}
