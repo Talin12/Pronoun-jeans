@@ -49,7 +49,22 @@ const TRUST_BADGES = [
 
 const SLIDE_INTERVAL = 4500;
 
-const HeroSlideshow = ({ slides }) => {
+/**
+ * A slide's destination, rendered as the right kind of link.
+ *
+ * The API resolves `link` from what the slide points at — a category, a
+ * product, a typed URL — and sends null when the target has gone away or the
+ * slide was never given one. So the only question here is internal versus
+ * external: react-router for a path on this site, a plain anchor with
+ * `rel="noopener noreferrer"` for anything that leaves it.
+ */
+const SlideLink = ({ slide, className, children, ...rest }) => (
+  slide.link_is_external
+    ? <a href={slide.link} target="_blank" rel="noopener noreferrer" className={className} {...rest}>{children}</a>
+    : <Link to={slide.link} className={className} {...rest}>{children}</Link>
+);
+
+const HeroSlideshow = ({ slides, paused = false }) => {
   const [current, setCurrent] = useState(0);
   const [fading, setFading]   = useState(false);
   const timerRef              = useRef(null);
@@ -66,16 +81,21 @@ const HeroSlideshow = ({ slides }) => {
   const next  = () => goTo((current + 1) % slides.length);
   const prev  = () => goTo((current - 1 + slides.length) % slides.length);
 
-  const resetTimer = () => {
-    clearInterval(timerRef.current);
-    timerRef.current = setInterval(next, SLIDE_INTERVAL);
-  };
-
+  // One owner for the timer, and `current` is a dependency — so a manual move
+  // by arrow or dot tears the interval down and starts a fresh one, giving a
+  // full interval before the next automatic advance. (The arrows used to
+  // restart it themselves as well, which left the effect's own interval
+  // running untracked and advancing the carousel on a stale index.)
+  //
+  // Held while the pointer is over the hero or something in it has focus.
+  // Without that, a slide can change in the moment between reading its offer
+  // and reaching for it — and now that slides are clickable, the click lands
+  // on whatever arrived instead, which is worse than a carousel that waits.
   useEffect(() => {
-    if (slides.length <= 1) return;
+    if (slides.length <= 1 || paused) return undefined;
     timerRef.current = setInterval(next, SLIDE_INTERVAL);
     return () => clearInterval(timerRef.current);
-  }, [current, slides.length]);
+  }, [current, slides.length, paused]);
 
   // A real <img>, not the old gradient: this is the LCP element whenever the
   // slides have not arrived, and a gradient is not a contentful paint.
@@ -117,17 +137,30 @@ const HeroSlideshow = ({ slides }) => {
       <div className="absolute inset-0 bg-gradient-to-r from-black/80 via-black/50 to-black/10 z-10" />
       <div className="absolute inset-0 bg-gradient-to-t from-black/50 via-transparent to-black/20 z-10" />
 
+      {/* Whole-slide click target for a slide that has somewhere to go.
+          Above the gradients, which would otherwise swallow the click, and
+          below the arrows, dots and the headline's own buttons at z-20 — so
+          those keep working and a tap on the picture itself follows the offer.
+
+          aria-hidden + tabIndex -1: the visible chip below is the same link,
+          and a screen reader or a tab stop should meet it once, named, rather
+          than twice with one of them unlabelled. */}
+      {slide.link && (
+        <SlideLink slide={slide} aria-hidden="true" tabIndex={-1}
+          className="absolute inset-0 z-[15]" />
+      )}
+
       {/* Arrows */}
       {slides.length > 1 && (
         <>
           <button
-            onClick={() => { resetTimer(); prev(); }}
+            onClick={prev}
             className="absolute left-4 top-1/2 -translate-y-1/2 z-20 w-10 h-10 rounded-full bg-white/10 hover:bg-white/25 backdrop-blur-sm border border-white/20 flex items-center justify-center transition-all"
           >
             <ChevronLeft className="w-5 h-5 text-white" />
           </button>
           <button
-            onClick={() => { resetTimer(); next(); }}
+            onClick={next}
             className="absolute right-4 top-1/2 -translate-y-1/2 z-20 w-10 h-10 rounded-full bg-white/10 hover:bg-white/25 backdrop-blur-sm border border-white/20 flex items-center justify-center transition-all"
           >
             <ChevronRight className="w-5 h-5 text-white" />
@@ -139,16 +172,46 @@ const HeroSlideshow = ({ slides }) => {
       {slides.length > 1 && (
         <div className="absolute bottom-6 left-1/2 -translate-x-1/2 z-20 flex items-center gap-2">
           {slides.map((_, idx) => (
-            <button key={idx} onClick={() => { resetTimer(); goTo(idx); }}
+            <button key={idx} onClick={() => goTo(idx)}
               className={`rounded-full transition-all duration-300 ${idx === current ? 'w-6 h-2 bg-white' : 'w-2 h-2 bg-white/40 hover:bg-white/70'}`}
             />
           ))}
         </div>
       )}
 
-      {/* Caption badge */}
-      {slide.caption && (
-        <div className="absolute bottom-6 right-6 z-20 hidden sm:block">
+      {/* Caption, and the call to action when the slide has a destination.
+          A clickable slide needs something that says so — a full-bleed link
+          with no affordance is a banner people only look at. On a phone the
+          chip sits above the dot indicators rather than beside them, and
+          unlike the plain caption it shows at every width: it is the one part
+          of the carousel a buyer is meant to act on. */}
+      {slide.link ? (
+        // bottom-24, not bottom-6: the WhatsApp button is fixed at bottom-6
+        // right-6 and sits above everything here, so the chip would have been
+        // half under it at every width.
+        <div className="absolute bottom-24 right-4 sm:right-6 z-20">
+          <SlideLink slide={slide}
+            className="group flex items-center gap-3 bg-white/10 hover:bg-white/20 backdrop-blur-md border border-white/20 rounded-xl pl-4 pr-3 py-2.5 transition-colors max-w-[260px]">
+            <span className="min-w-0">
+              {slide.caption && (
+                <span className="block text-white/60 text-[11px] font-bold uppercase tracking-wider truncate">
+                  {slide.caption}
+                </span>
+              )}
+              <span className="block text-white text-sm font-bold truncate">
+                {slide.cta_label || 'Shop now'}
+              </span>
+            </span>
+            <span className="w-7 h-7 rounded-full bg-accent flex items-center justify-center shrink-0 group-hover:scale-110 transition-transform">
+              <ArrowRight className="w-3.5 h-3.5 text-white" />
+            </span>
+          </SlideLink>
+        </div>
+      ) : slide.caption && (
+        // Same height as the chip above, for the same reason, and so the two
+        // do not jump as the carousel moves between a linked slide and a
+        // plain one.
+        <div className="absolute bottom-24 right-6 z-20 hidden sm:block">
           <div className="bg-white/10 backdrop-blur-md border border-white/20 rounded-xl px-4 py-2 max-w-[220px]">
             <p className="text-white text-sm font-semibold truncate">{slide.caption}</p>
           </div>
@@ -166,6 +229,10 @@ const Home = () => {
   const [categories, setCategories]     = useState(BOOTSTRAP?.categories ?? []);
   const [slides, setSlides]             = useState(BOOTSTRAP?.slides ?? []);
   const [slidesLoaded, setSlidesLoaded] = useState(Boolean(BOOTSTRAP));
+  // Hovering or tabbing into the hero holds the carousel where it is — see
+  // HeroSlideshow. Kept here because the handlers belong on the section, which
+  // wraps both the slideshow and the headline laid over it.
+  const [heroPaused, setHeroPaused]     = useState(false);
   const [catsLoaded, setCatsLoaded]     = useState(Boolean(BOOTSTRAP));
 
   useEffect(() => {
@@ -200,10 +267,14 @@ const Home = () => {
       </Seo>
 
       {/* ── Hero ── */}
-      <section className="relative h-[92vh] min-h-[560px] max-h-[860px] overflow-hidden">
+      <section className="relative h-[92vh] min-h-[560px] max-h-[860px] overflow-hidden"
+        onMouseEnter={() => setHeroPaused(true)}
+        onMouseLeave={() => setHeroPaused(false)}
+        onFocusCapture={() => setHeroPaused(true)}
+        onBlurCapture={() => setHeroPaused(false)}>
 
         {slidesLoaded
-          ? <HeroSlideshow slides={slides} />
+          ? <HeroSlideshow slides={slides} paused={heroPaused} />
           : <div className="absolute inset-0 bg-zinc-900 animate-pulse" />
         }
 

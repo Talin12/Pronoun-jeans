@@ -804,12 +804,37 @@ class HeroSlideSerializer(serializers.ModelSerializer):
     image_url = serializers.SerializerMethodField()
     thumb_url = serializers.SerializerMethodField()
 
+    # The three read-only link fields are what the panel displays back: the
+    # resolved path, the label a buyer will read, and whether a type has been
+    # chosen without a destination. Resolving in one place — the model — is
+    # what stops the panel from describing a link differently from the
+    # storefront that serves it.
+    link_target     = serializers.ReadOnlyField()
+    link_label      = serializers.ReadOnlyField()
+    link_incomplete = serializers.ReadOnlyField()
+
+    # Shown next to the picker so the admin can see which category or product
+    # is attached without a second request per slide.
+    link_category_name = serializers.SerializerMethodField()
+    link_product_name  = serializers.SerializerMethodField()
+
     class Meta:
         model  = HeroSlide
-        fields = ['id', 'caption', 'order', 'is_active', 'image', 'image_url', 'thumb_url']
+        fields = ['id', 'caption', 'order', 'is_active', 'image', 'image_url', 'thumb_url',
+                  'link_type', 'link_category', 'link_product', 'link_url', 'cta_label',
+                  'link_category_name', 'link_product_name',
+                  'link_target', 'link_label', 'link_incomplete']
         extra_kwargs = {
             'image':   {'write_only': True, 'required': False},
             'caption': {'required': False},
+            # A link is built across several saves — pick the type, then the
+            # destination — so none of these is required, and an unfinished one
+            # is reported by `link_incomplete` rather than refused.
+            'link_type':     {'required': False},
+            'link_category': {'required': False, 'allow_null': True},
+            'link_product':  {'required': False, 'allow_null': True},
+            'link_url':      {'required': False, 'allow_blank': True},
+            'cta_label':     {'required': False, 'allow_blank': True},
         }
 
     def get_image_url(self, obj):
@@ -817,6 +842,12 @@ class HeroSlideSerializer(serializers.ModelSerializer):
 
     def get_thumb_url(self, obj):
         return _thumb_url(obj.image, 480)
+
+    def get_link_category_name(self, obj):
+        return str(obj.link_category) if obj.link_category_id else None
+
+    def get_link_product_name(self, obj):
+        return obj.link_product.name if obj.link_product_id else None
 
 
 # ── Coupons ────────────────────────────────────────────────────────────────────

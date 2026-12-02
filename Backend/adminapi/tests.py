@@ -1583,6 +1583,58 @@ class AdminHeroSlideTests(TestCase):
         a.refresh_from_db()
         self.assertEqual(a.order, 0)   # nothing half-applied
 
+    # ── Where a click goes ────────────────────────────────────────────────
+    #
+    # The panel builds a link across two saves — pick the type, then the
+    # destination — so neither half may be refused on its own, and what the
+    # panel displays back has to be the resolved link rather than its parts.
+
+    def test_the_link_is_set_in_two_steps(self):
+        category = Category.objects.create(name='Jeans', slug='jeans')
+        slide    = HeroSlide.objects.create(caption='Winter offer')
+
+        first = self.client.patch(f'/api/admin/hero-slides/{slide.id}/',
+                                  {'link_type': 'CATEGORY'}, format='json')
+        self.assertEqual(first.status_code, 200, first.content)
+        # Saveable but not yet clickable — flagged, not rejected.
+        self.assertTrue(first.json()['link_incomplete'])
+        self.assertIsNone(first.json()['link_target'])
+
+        second = self.client.patch(f'/api/admin/hero-slides/{slide.id}/',
+                                   {'link_category': category.id}, format='json')
+        self.assertEqual(second.json()['link_target'], '/catalog/jeans')
+        self.assertFalse(second.json()['link_incomplete'])
+        self.assertEqual(second.json()['link_category_name'], 'Jeans')
+
+    def test_switching_the_type_clears_the_old_destination(self):
+        category = Category.objects.create(name='Jeans', slug='jeans')
+        slide    = HeroSlide.objects.create(caption='a', link_type='CATEGORY',
+                                            link_category=category)
+        r = self.client.patch(f'/api/admin/hero-slides/{slide.id}/',
+                              {'link_type': 'CATALOG'}, format='json')
+        self.assertEqual(r.json()['link_target'], '/catalog')
+        self.assertIsNone(r.json()['link_category'])
+        slide.refresh_from_db()
+        self.assertIsNone(slide.link_category_id)
+
+    def test_a_dangerous_typed_url_is_refused(self):
+        slide = HeroSlide.objects.create(caption='a', link_type='URL')
+        r = self.client.patch(f'/api/admin/hero-slides/{slide.id}/',
+                              {'link_url': 'javascript:alert(1)'}, format='json')
+        self.assertEqual(r.status_code, 400)
+        self.assertIn('link_url', r.json())
+        slide.refresh_from_db()
+        self.assertEqual(slide.link_url, '')
+
+    def test_the_label_shown_is_the_one_a_buyer_will_read(self):
+        slide = HeroSlide.objects.create(caption='a')
+        r = self.client.patch(f'/api/admin/hero-slides/{slide.id}/',
+                              {'link_type': 'CATALOG'}, format='json')
+        # Blank in the database, so the panel is told the default rather than
+        # an empty string it would have to guess at.
+        self.assertEqual(r.json()['cta_label'], '')
+        self.assertEqual(r.json()['link_label'], 'Browse the catalogue')
+
 
 class AdminCouponTests(TestCase):
 

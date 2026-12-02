@@ -36,9 +36,30 @@ def _unique_sku(base_sku):
 
 @admin.register(HeroSlide)
 class HeroSlideAdmin(admin.ModelAdmin):
-    list_display  = ['__str__', 'order', 'is_active', 'preview']
+    list_display  = ['__str__', 'order', 'is_active', 'preview', 'goes_to']
     list_editable = ['order', 'is_active']
     ordering      = ['order', 'id']
+    list_select_related = ['link_category', 'link_product']
+    autocomplete_fields = ['link_category', 'link_product']
+    fieldsets = (
+        (None, {'fields': ('image', 'caption', 'order', 'is_active')}),
+        ('Where a click goes', {
+            'fields': ('link_type', 'link_category', 'link_product', 'link_url',
+                       'cta_label'),
+            'description': 'Only the field matching the chosen link type is kept — '
+                           'the others are cleared on save.',
+        }),
+    )
+
+    def goes_to(self, obj):
+        """The resolved destination, so the list says what a click actually does."""
+        target = obj.link_target
+        if target:
+            return target
+        if obj.link_type != obj.LinkType.NONE:
+            return '⚠ link unfinished'
+        return '—'
+    goes_to.short_description = 'Links to'
 
     def preview(self, obj):
         from django.utils.html import format_html

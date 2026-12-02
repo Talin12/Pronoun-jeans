@@ -112,11 +112,94 @@ class Category(models.Model):
         ).distinct()
 
 
+def validate_hero_link_url(value):
+    """
+    A hand-typed slide link: a path on this site, or a full http(s) address.
+
+    Narrow on purpose. The value is rendered straight into an href on the home
+    page, so "javascript:", "data:" and friends are refused here rather than
+    relied upon to be harmless further down. Protocol-relative "//host/path" is
+    refused too: it reads like a path and silently leaves the site.
+    """
+    value = (value or '').strip()
+    if not value:
+        return
+    if value.startswith('//'):
+        raise ValidationError('Write an off-site link in full, starting with https://')
+    if value.startswith('/'):
+        return
+    if value.lower().startswith(('http://', 'https://')):
+        return
+    raise ValidationError(
+        'Enter a path on this site such as /catalog, or a full address '
+        'starting with https://'
+    )
+
+
 class HeroSlide(models.Model):
+    """
+    One picture in the home-page carousel - and, optionally, where a click on
+    it goes.
+
+    The destination is picked, not typed, wherever the thing being linked to
+    already exists as a row: an offer slide for the jeans range points at the
+    *category*, and the URL is derived from its slug. A banner therefore cannot
+    outlive a rename, and the one case a dropdown cannot cover - a landing page
+    elsewhere - is the one case that takes a typed URL.
+
+    An incomplete link is a legal row, not an error, for the same reason a
+    slide with no image yet is: the panel creates the slide before it has
+    anything to attach, and a half-filled link simply makes the slide
+    unclickable (and is flagged in the panel) rather than blocking the save or
+    shipping a dead href.
+    """
+
+    class LinkType(models.TextChoices):
+        NONE     = 'NONE',     'Not clickable'
+        CATALOG  = 'CATALOG',  'The whole catalogue'
+        CATEGORY = 'CATEGORY', 'A category'
+        PRODUCT  = 'PRODUCT',  'A single product'
+        URL      = 'URL',      'A link I type'
+
+    # The label on the call-to-action chip when the admin has not written one.
+    DEFAULT_CTA = {
+        LinkType.CATALOG:  'Browse the catalogue',
+        LinkType.CATEGORY: 'Shop the range',
+        LinkType.PRODUCT:  'View this product',
+        LinkType.URL:      'Find out more',
+    }
+
     image     = CompressedImageField(upload_to='hero_slides/')
     caption   = models.CharField(max_length=255, blank=True)
     order     = models.PositiveSmallIntegerField(default=0)
     is_active = models.BooleanField(default=True)
+
+    # -- Where a click goes ------------------------------------------------
+    link_type = models.CharField(
+        max_length=10, choices=LinkType.choices, default=LinkType.NONE,
+        help_text='What a click on this slide opens. Leave as "Not clickable" '
+                  'for a picture that is only a picture.',
+    )
+    link_category = models.ForeignKey(
+        'Category', on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='hero_slides',
+        help_text='Used when the link type is "A category".',
+    )
+    link_product = models.ForeignKey(
+        'Product', on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='hero_slides',
+        help_text='Used when the link type is "A single product".',
+    )
+    link_url = models.CharField(
+        max_length=500, blank=True, validators=[validate_hero_link_url],
+        help_text='Used when the link type is "A link I type" - a path on this '
+                  'site such as /catalog, or a full https:// address.',
+    )
+    cta_label = models.CharField(
+        max_length=40, blank=True,
+        help_text='Wording on the button over the slide. Blank uses a sensible '
+                  'default for the link type.',
+    )
 
     class Meta:
         ordering            = ['order', 'id']
@@ -125,6 +208,77 @@ class HeroSlide(models.Model):
 
     def __str__(self):
         return self.caption or f"Slide #{self.pk}"
+
+    def save(self, *args, **kwargs):
+        """
+        Keep only the link field the chosen type actually uses.
+
+        Switching a slide from a category to a typed URL otherwise leaves the
+        old category attached, invisible in the panel and ready to resurface
+        the moment someone switches the type back - a link nobody chose.
+        """
+        if self.link_type != self.LinkType.CATEGORY:
+            self.link_category = None
+        if self.link_type != self.LinkType.PRODUCT:
+            self.link_product = None
+        if self.link_type != self.LinkType.URL:
+            self.link_url = ''
+        if self.link_type == self.LinkType.NONE:
+            self.cta_label = ''
+        super().save(*args, **kwargs)
+
+    # -- Resolution --------------------------------------------------------
+    #
+    # One property, read by the storefront endpoint and by both admins, so a
+    # slide can never be described in the panel as going somewhere other than
+    # where it goes.
+
+    @property
+    def link_target(self):
+        """
+        Where a click goes, or None when this slide is not clickable.
+
+        None covers every way a link can be incomplete or stale - no type
+        chosen, a category deleted out from under it (the FK is SET_NULL), a
+        product since switched off, a URL left blank. The storefront renders a
+        plain picture in all of them; nothing ships an href to a 404.
+        """
+        kind = self.link_type
+        if kind == self.LinkType.CATALOG:
+            return '/catalog'
+        if kind == self.LinkType.CATEGORY:
+            return f'/catalog/{self.link_category.slug}' if self.link_category_id else None
+        if kind == self.LinkType.PRODUCT:
+            product = self.link_product if self.link_product_id else None
+            # An inactive product's page is not shown to buyers, so pointing
+            # the home page at it would be advertising a dead end.
+            return f'/product/{product.slug}' if product and product.is_active else None
+        if kind == self.LinkType.URL:
+            return self.link_url.strip() or None
+        return None
+
+    @property
+    def link_is_external(self):
+        """True when the target leaves the site, so the href gets target=_blank."""
+        target = self.link_target
+        return bool(target) and target.lower().startswith(('http://', 'https://'))
+
+    @property
+    def link_label(self):
+        """The CTA wording, or None when there is nothing to click."""
+        if not self.link_target:
+            return None
+        return self.cta_label.strip() or self.DEFAULT_CTA.get(self.link_type, 'Find out more')
+
+    @property
+    def link_incomplete(self):
+        """
+        A type was chosen but the slide still has nowhere to go.
+
+        The panel shows this as a warning on the row - the same way it flags a
+        slide with no picture - rather than the save being refused.
+        """
+        return self.link_type != self.LinkType.NONE and self.link_target is None
 
 
 class Attribute(models.Model):

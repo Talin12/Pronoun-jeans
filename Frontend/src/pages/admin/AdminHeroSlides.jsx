@@ -3,10 +3,11 @@ import {
   Film, Plus, Loader, Trash2, GripVertical, Eye, EyeOff, AlertTriangle, Check,
 } from 'lucide-react';
 import {
-  createHeroSlide, deleteHeroSlide, listHeroSlides, reorderHeroSlides,
-  updateHeroSlide,
+  createHeroSlide, deleteHeroSlide, listCategories, listHeroSlides,
+  reorderHeroSlides, updateHeroSlide,
 } from '../../api/adminApi';
 import MediaPicker from '../../components/admin/MediaPicker';
+import HeroSlideLinkEditor from '../../components/admin/HeroSlideLinkEditor';
 
 /**
  * The storefront carousel, edited as one list.
@@ -15,9 +16,17 @@ import MediaPicker from '../../components/admin/MediaPicker';
  * attach an image to — so a brand-new slide legitimately has no picture for a
  * moment. That state is called out on the row rather than hidden, because a
  * slide without an image renders as a gap on the home page.
+ *
+ * Each slide also carries where a click on it goes — see HeroSlideLinkEditor.
+ * An unfinished link is treated the same way as a missing picture: allowed,
+ * flagged on the row, and simply not clickable on the storefront until it is
+ * finished.
  */
 export default function AdminHeroSlides() {
   const [slides, setSlides] = useState(null);
+  // Fetched once for every row's category dropdown — the list is short and the
+  // alternative is one request per slide.
+  const [categories, setCategories] = useState([]);
   const [busyId, setBusy]   = useState(null);
   const [error, setError]   = useState('');
   const [creating, setCreating] = useState(false);
@@ -30,6 +39,12 @@ export default function AdminHeroSlides() {
   }, []);
 
   useEffect(() => { load(); }, [load]);
+
+  useEffect(() => {
+    // A failure here only empties the category dropdown; the rest of the
+    // screen still works, so it does not take over the error banner.
+    listCategories().then(data => setCategories(data.results ?? data ?? [])).catch(() => {});
+  }, []);
 
   const add = () => {
     setCreating(true); setError('');
@@ -82,6 +97,10 @@ export default function AdminHeroSlides() {
   };
 
   const liveCount = slides?.filter(s => s.is_active && s.image_url).length ?? 0;
+  // Slides pointed somewhere that has gone away or was never finished. Worth
+  // a line of its own: a banner that looks live but does nothing when tapped
+  // is invisible from this screen otherwise.
+  const unfinishedLinks = slides?.filter(s => s.link_incomplete).length ?? 0;
 
   return (
     <div className="max-w-4xl mx-auto">
@@ -93,6 +112,14 @@ export default function AdminHeroSlides() {
             {slides === null ? '—'
               : `${liveCount} showing on the storefront · ${slides.length} total`}
           </p>
+          {unfinishedLinks > 0 && (
+            <p className="flex items-center gap-1.5 text-xs font-bold text-amber-600 dark:text-amber-400 mt-1.5">
+              <AlertTriangle size={13} />
+              {unfinishedLinks === 1
+                ? '1 slide has an unfinished link'
+                : `${unfinishedLinks} slides have unfinished links`}
+            </p>
+          )}
         </div>
         <button onClick={add} disabled={creating}
           className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-accent text-white text-sm font-bold hover:brightness-110 transition shadow-sm shrink-0 disabled:opacity-60">
@@ -162,6 +189,11 @@ export default function AdminHeroSlides() {
                       <AlertTriangle size={13} /> No image yet — this slide stays off the storefront.
                     </p>
                   )}
+
+                  <HeroSlideLinkEditor
+                    slide={slide}
+                    categories={categories}
+                    onPatch={(body, label) => patch(slide, body, label)} />
                 </div>
 
                 <div className="flex flex-col items-end gap-2 shrink-0">

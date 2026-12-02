@@ -133,6 +133,7 @@ class ProductViewSet(viewsets.ReadOnlyModelViewSet):
         subcategory_slug = self.request.query_params.get('subcategory')
         if subcategory_slug:
             queryset = queryset.filter(subcategories__slug=subcategory_slug)
+
         return queryset
 
     @method_decorator(cache_page(60 * 15))
@@ -153,13 +154,27 @@ def hero_slides(request):
     GET /api/products/hero-slides/
     Returns active hero slides ordered by 'order' field.
     Public endpoint — no auth required so the homepage loads for all visitors.
+
+    `link` is resolved here, not on the client. A slide stores *what* it points
+    at (a category, a product, a typed URL) and the path is derived from that
+    row, so the carousel cannot link to a slug that has since changed — and a
+    target that has gone away or been switched off resolves to None, which the
+    home page renders as a plain, unclickable picture.
     """
-    slides = HeroSlide.objects.filter(is_active=True).order_by('order', 'id')
+    slides = (HeroSlide.objects
+              .filter(is_active=True)
+              .select_related('link_category', 'link_product')
+              .order_by('order', 'id'))
     data   = [
         {
             'id':      s.pk,
             'image':   request.build_absolute_uri(s.image.url) if s.image else None,
             'caption': s.caption,
+            # None on all three when the slide is not clickable, so the client
+            # has one thing to test rather than a link type to re-interpret.
+            'link':             s.link_target,
+            'cta_label':        s.link_label,
+            'link_is_external': s.link_is_external,
         }
         for s in slides
         if s.image

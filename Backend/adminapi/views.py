@@ -514,7 +514,11 @@ class HeroSlideViewSet(viewsets.ModelViewSet):
     def get_queryset(self):
         # Model ordering already, but stated here so a reorder is stable even
         # while several slides share an `order` mid-drag.
-        return HeroSlide.objects.all().order_by('order', 'id')
+        # The two joins are for the resolved link the serializer reports back:
+        # without them the list costs two queries per linked slide.
+        return (HeroSlide.objects
+                .select_related('link_category', 'link_product')
+                .order_by('order', 'id'))
 
     def perform_create(self, serializer):
         # New slides land at the end rather than silently tying with whatever
