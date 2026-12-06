@@ -140,6 +140,35 @@ def _headers():
     }
 
 
+def _key_info():
+    """The parsed service-account key, or None when it is unset or unreadable."""
+    raw = _setting('MERCHANT_SERVICE_ACCOUNT_JSON').strip()
+    if not raw:
+        return None
+    try:
+        if raw.startswith('{'):
+            return json.loads(raw)
+        with open(raw, 'r', encoding='utf-8') as handle:
+            return json.load(handle)
+    except (OSError, ValueError):
+        return None
+
+
+def service_account_identity():
+    """
+    (email, project) of the configured key, either part None when unknown.
+
+    Google identifies the caller by this email and nothing else, so every
+    access problem is fixed by granting *this* address something. It is not a
+    secret -- the private key in the same file is, and is never read here --
+    so it is safe to show in the admin panel, which is the whole point: the
+    person who has to add it to Merchant Center can read it off the screen
+    instead of opening a shell on the server.
+    """
+    info = _key_info() or {}
+    return info.get('client_email'), info.get('project_id')
+
+
 # ── Payload ──────────────────────────────────────────────────────────────────
 
 def offer_id_for(product):
@@ -619,6 +648,63 @@ def _error_text(response):
     return f'HTTP {response.status_code}: {response.text[:500]}'
 
 
+# Google answers an access problem with the account number and nothing else,
+# which tells whoever is looking at the panel neither who was refused nor what
+# to grant. These turn the three that are actually reachable from the admin
+# panel into the action that clears them. Matching is on the stable part of
+# each message, not the whole string.
+def _explain(error):
+    """The same error with the remedy appended, when we recognise it."""
+    if not error:
+        return error
+
+    email, project = service_account_identity()
+    who = email or 'the service account in MERCHANT_SERVICE_ACCOUNT_JSON'
+    account = _setting('MERCHANT_ACCOUNT_ID')
+    parent = _setting('MERCHANT_PARENT_ACCOUNT_ID')
+
+    lowered = error.lower()
+
+    if 'does not have access to the account' in lowered:
+        remedy = (
+            f'{who} is not a user on Merchant Center account {account}. '
+            f'Add it there: Merchant Center (account {account}) > Settings > '
+            f'People and access > Add person > paste that address > Admin. '
+            'It is a service account, so no invitation email is sent and '
+            'there is nothing to accept -- access is live immediately.'
+        )
+        named_parent = f'the parent account {parent}' if parent else 'the parent account'
+        remedy += (
+            f' Access on {named_parent} does not reach this sub-account on '
+            'its own, so being a user there already is not enough.'
+        )
+        return f'{error}\n\n{remedy}'
+
+    if 'gcp_' in lowered or 'developer registration' in lowered:
+        return (
+            f'{error}\n\n'
+            f'The Google Cloud project behind {who}'
+            + (f' (project {project})' if project else '')
+            + ' is not registered for the Merchant API. That registration is '
+            'done once, against the PARENT account'
+            + (f' {parent}' if parent else '')
+            + ', with a verified human user holding the API_DEVELOPER right. '
+            'It cannot be fixed by changing anything on this server.'
+        )
+
+    if 'data source' in lowered or 'datasource' in lowered:
+        return (
+            f'{error}\n\n'
+            f'MERCHANT_DATA_SOURCE_ID is {_setting("MERCHANT_DATA_SOURCE_ID") or "unset"}. '
+            'It has to be the numeric id of an API-type data source on account '
+            f'{account} (Products > Data sources > Add product source > API). '
+            'The hand-built "Merchant Center" source and the old "Content API" '
+            'one cannot be written to.'
+        )
+
+    return error
+
+
 def push(product):
     """
     Upsert this product in Merchant Center. Returns '' on success, else why not.
@@ -666,6 +752,124 @@ def remove(product):
     return ''
 
 
+# ── Diagnosis ────────────────────────────────────────────────────────────────
+
+# A failed push says only that Google refused it. These four questions
+# separate the possible reasons, cheapest first, and each one is asked only
+# when the one before it passed -- there is nothing to learn from a data
+# source lookup once the account itself is unreachable.
+
+def _probe(ok, title, detail=''):
+    return {'ok': ok, 'title': title, 'detail': detail}
+
+
+def diagnose():
+    """
+    Why Merchant Center is refusing us, as a list of checks with verdicts.
+
+    Read-only: it fetches a token and does GETs, and publishes nothing. Safe
+    to run against production, which is the only place the credentials exist.
+    """
+    import requests
+
+    email, project = service_account_identity()
+    account = _setting('MERCHANT_ACCOUNT_ID')
+    parent = _setting('MERCHANT_PARENT_ACCOUNT_ID')
+    source = _setting('MERCHANT_DATA_SOURCE_ID')
+    results = []
+
+    missing = [
+        name for name in
+        ('MERCHANT_ACCOUNT_ID', 'MERCHANT_DATA_SOURCE_ID', 'MERCHANT_SERVICE_ACCOUNT_JSON')
+        if not _setting(name)
+    ]
+    if missing:
+        results.append(_probe(
+            False, 'Configuration',
+            'Not set on this server: ' + ', '.join(missing) +
+            '. Nothing is sent to Google until all three are set.',
+        ))
+        return results
+    results.append(_probe(True, 'Configuration', f'account {account}, data source {source}'))
+
+    if not email:
+        results.append(_probe(
+            False, 'Service-account key',
+            'MERCHANT_SERVICE_ACCOUNT_JSON is set but is not readable JSON with '
+            'a client_email, so there is no identity to authenticate as.',
+        ))
+        return results
+    results.append(_probe(True, 'Service-account key', f'{email} (project {project})'))
+
+    try:
+        headers = _headers()
+    except Exception as exc:
+        results.append(_probe(
+            False, 'Access token',
+            f'{type(exc).__name__}: {exc}. The key itself was rejected, so it is '
+            'disabled, deleted, or from a project that no longer exists.',
+        ))
+        return results
+    results.append(_probe(True, 'Access token', 'the key authenticates'))
+
+    def _get(url):
+        try:
+            return requests.get(url, headers=headers, timeout=REQUEST_TIMEOUT_SECONDS), None
+        except Exception as exc:
+            return None, f'{type(exc).__name__}: {exc}'
+
+    accounts_root = 'https://merchantapi.googleapis.com/accounts/v1'
+
+    response, failure = _get(f'{accounts_root}/accounts/{account}')
+    if failure:
+        results.append(_probe(False, f'Access to account {account}', failure))
+        return results
+    if response.status_code < 400:
+        results.append(_probe(
+            True, f'Access to account {account}',
+            f'{email} can read it, so the push failure is not account access.',
+        ))
+    else:
+        results.append(_probe(
+            False, f'Access to account {account}', _explain(_error_text(response)),
+        ))
+        if parent:
+            upstream, _ = _get(f'{accounts_root}/accounts/{parent}')
+            if upstream is not None:
+                reachable = upstream.status_code < 400
+                results.append(_probe(
+                    reachable, f'Access to parent account {parent}',
+                    'reachable, so the key and its Cloud project registration are '
+                    'fine and only the sub-account grant is missing'
+                    if reachable else _error_text(upstream),
+                ))
+        return results
+
+    response, failure = _get(f'{accounts_root}/accounts/{account}/dataSources/{source}')
+    if failure:
+        results.append(_probe(False, f'Data source {source}', failure))
+        return results
+    if response.status_code >= 400:
+        results.append(_probe(False, f'Data source {source}', _explain(_error_text(response))))
+        return results
+
+    body = response.json()
+    # 'input' is API, FILE, UI or AUTOFEED; only API can be written to.
+    kind = body.get('input')
+    name = body.get('displayName', source)
+    if kind and kind != 'API':
+        results.append(_probe(
+            False, f'Data source {source}',
+            f'"{name}" accepts input of type {kind}, not API. The Merchant API '
+            'can only write to an API data source; create one under Products > '
+            'Data sources > Add product source > API and use its id.',
+        ))
+    else:
+        results.append(_probe(True, f'Data source {source}', f'"{name}", writable by the API'))
+
+    return results
+
+
 # ── Sync ─────────────────────────────────────────────────────────────────────
 
 def _record(product, error):
@@ -707,6 +911,7 @@ def sync(product):
         logger.exception('Merchant Center sync failed for product %s', product.pk)
         error = f'{type(exc).__name__}: {exc}'
 
+    error = _explain(error)
     _record(product, error)
     return error
 

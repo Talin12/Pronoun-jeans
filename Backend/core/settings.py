@@ -212,6 +212,9 @@ FRONTEND_URL       = env('FRONTEND_URL', default='http://localhost:5173')
 # below are the live ones; only the service-account key is secret.
 MERCHANT_ACCOUNT_ID          = env('MERCHANT_ACCOUNT_ID',          default='')
 MERCHANT_DATA_SOURCE_ID      = env('MERCHANT_DATA_SOURCE_ID',      default='')
+# Only used to word access errors precisely: products and data sources all
+# live on the sub-account above. See products/merchant.py.
+MERCHANT_PARENT_ACCOUNT_ID   = env('MERCHANT_PARENT_ACCOUNT_ID',   default='')
 MERCHANT_SERVICE_ACCOUNT_JSON = env('MERCHANT_SERVICE_ACCOUNT_JSON', default='')
 
 MERCHANT_FEED_LABEL       = env('MERCHANT_FEED_LABEL',       default='IN')

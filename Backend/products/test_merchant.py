@@ -707,3 +707,149 @@ class VariantAvailabilityTests(ReadinessFixture, TestCase):
         # the switched-off one would change nothing.
         fix = next(c['fix'] for c in checks if c['label'] == 'Add stock')
         self.assertEqual(fix['variation'], olive.pk)
+
+
+KEY_JSON = (
+    '{"type": "service_account", '
+    '"client_email": "pronoun-merchant@pronoun-b2b.iam.gserviceaccount.com", '
+    '"project_id": "pronoun-b2b"}'
+)
+
+EXPLAIN_ON = dict(
+    MERCHANT_ON,
+    MERCHANT_SERVICE_ACCOUNT_JSON=KEY_JSON,
+    MERCHANT_PARENT_ACCOUNT_ID='5859053349',
+)
+
+
+@override_settings(**EXPLAIN_ON)
+class ErrorExplanationTests(TestCase):
+    """
+    Google answers an access problem with an account number and nothing else.
+
+    The person reading it in the admin panel cannot act on that: it names
+    neither the identity that was refused nor the grant that would clear it.
+    These pin the translation, because the whole value of the feature is that
+    the next 401 is self-service instead of a support call.
+    """
+
+    def test_the_401_names_the_service_account_to_add(self):
+        explained = merchant._explain(
+            'HTTP 401: The caller does not have access to the accounts: [5532741007]'
+        )
+        self.assertIn('pronoun-merchant@pronoun-b2b.iam.gserviceaccount.com', explained)
+        self.assertIn('5532741007', explained)
+        self.assertIn('People and access', explained)
+
+    def test_it_says_parent_access_is_not_enough(self):
+        """The likeliest wrong turn: the key is already an admin on the
+        advanced account, so the grant looks done when it is not."""
+        explained = merchant._explain(
+            'HTTP 401: The caller does not have access to the accounts: [5532741007]'
+        )
+        self.assertIn('5859053349', explained)
+        self.assertIn('does not reach this sub-account', explained)
+
+    def test_the_original_message_survives(self):
+        original = 'HTTP 401: The caller does not have access to the accounts: [5532741007]'
+        self.assertTrue(merchant._explain(original).startswith(original))
+
+    def test_a_registration_failure_is_not_read_as_a_missing_grant(self):
+        """It looks like a credentials fault and is not one: nothing on this
+        server fixes it, so saying 'add the user' would send them the wrong way."""
+        explained = merchant._explain(
+            'HTTP 401: Request is missing required authentication credential. '
+            'Reason: GCP_PROJECT_NOT_REGISTERED'
+        )
+        self.assertIn('not registered for the Merchant API', explained)
+        self.assertIn('API_DEVELOPER', explained)
+        self.assertNotIn('People and access', explained)
+
+    def test_an_unrecognised_error_is_passed_through_untouched(self):
+        self.assertEqual(merchant._explain('HTTP 503: backend error'),
+                         'HTTP 503: backend error')
+        self.assertEqual(merchant._explain(''), '')
+
+    def test_the_identity_is_read_off_the_key(self):
+        email, project = merchant.service_account_identity()
+        self.assertEqual(email, 'pronoun-merchant@pronoun-b2b.iam.gserviceaccount.com')
+        self.assertEqual(project, 'pronoun-b2b')
+
+    @override_settings(MERCHANT_SERVICE_ACCOUNT_JSON='{not json')
+    def test_an_unreadable_key_does_not_crash_the_explanation(self):
+        """A broken key is exactly when an error is being explained, so this
+        path must not raise on top of the error it is describing."""
+        self.assertEqual(merchant.service_account_identity(), (None, None))
+        explained = merchant._explain(
+            'HTTP 401: The caller does not have access to the accounts: [5532741007]'
+        )
+        self.assertIn('MERCHANT_SERVICE_ACCOUNT_JSON', explained)
+
+
+@override_settings(**EXPLAIN_ON)
+class DiagnoseTests(TestCase):
+    """merchant_doctor's findings. Nothing here reaches the network."""
+
+    def setUp(self):
+        cache.clear()
+        self.addCleanup(cache.clear)
+
+    @override_settings(MERCHANT_ACCOUNT_ID='', MERCHANT_DATA_SOURCE_ID='')
+    def test_it_stops_at_the_first_failure(self):
+        results = merchant.diagnose()
+        self.assertFalse(results[-1]['ok'])
+        self.assertIn('MERCHANT_ACCOUNT_ID', results[-1]['detail'])
+        self.assertEqual(len(results), 1)
+
+    def test_a_reachable_account_and_data_source_pass(self):
+        responses = [
+            mock.Mock(status_code=200),
+            mock.Mock(status_code=200, **{
+                'json.return_value': {'displayName': 'Pronoun API', 'input': 'API'}}),
+        ]
+        with mock.patch.object(merchant, '_headers', return_value={}), \
+             mock.patch('requests.get', side_effect=responses):
+            results = merchant.diagnose()
+
+        self.assertTrue(all(check['ok'] for check in results), results)
+
+    def test_a_refused_account_is_reported_with_the_remedy(self):
+        refused = mock.Mock(status_code=401, **{'json.return_value': {'error': {
+            'message': 'The caller does not have access to the accounts: [5532741007]'}}})
+        reachable_parent = mock.Mock(status_code=200)
+        with mock.patch.object(merchant, '_headers', return_value={}), \
+             mock.patch('requests.get', side_effect=[refused, reachable_parent]):
+            results = merchant.diagnose()
+
+        account_check = next(c for c in results if '5532741007' in c['title'])
+        self.assertFalse(account_check['ok'])
+        self.assertIn('People and access', account_check['detail'])
+
+        # And the parent being reachable is the proof that the key and the
+        # one-off Cloud registration are both fine.
+        parent_check = next(c for c in results if '5859053349' in c['title'])
+        self.assertTrue(parent_check['ok'])
+
+    def test_a_file_data_source_is_called_out_as_unwritable(self):
+        """The hand-built source is the one already in the account, so this
+        is the mistake most likely to be made when wiring it up."""
+        responses = [
+            mock.Mock(status_code=200),
+            mock.Mock(status_code=200, **{
+                'json.return_value': {'displayName': 'Merchant Center', 'input': 'UI'}}),
+        ]
+        with mock.patch.object(merchant, '_headers', return_value={}), \
+             mock.patch('requests.get', side_effect=responses):
+            results = merchant.diagnose()
+
+        source_check = results[-1]
+        self.assertFalse(source_check['ok'])
+        self.assertIn('API data source', source_check['detail'])
+
+    def test_a_dead_key_is_reported_as_such(self):
+        with mock.patch.object(merchant, '_headers',
+                               side_effect=ValueError('bad key')):
+            results = merchant.diagnose()
+
+        self.assertFalse(results[-1]['ok'])
+        self.assertIn('Access token', results[-1]['title'])
